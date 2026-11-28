@@ -164,7 +164,7 @@ body.nopanel #map{height:calc(100vh - 170px)!important;min-height:380px;position
    ======================================================================== */
 const DEFAULT_TRIP = { title: "", days: [] };
 
-const APP_VER = "2026-11-28-x";
+const APP_VER = "2026-11-28-y";
 const OSRM = "https://router.project-osrm.org";
 const LS = { trip: "trip.data.v1", sel: "trip.sel.v1", cache: "trip.cache.v1" };
 const $ = s => document.querySelector(s);
@@ -770,6 +770,8 @@ async function draw(day, picks, pts, seq, plan){
     <div class="cat" style="margin-top:14px">🅿️ จุดแวะระหว่างทาง <span class="meta">(ติ๊กจุดที่อยากแวะ เลือกได้มากกว่า 1 จุด เวลาและเส้นทางจะอัปเดตให้เอง)</span></div>
     ${stopsHtml || "<div class='meta'>ยังไม่มีจุดแวะ</div>"}
     <div class="row"><button class="b p" data-act="addstop">＋ เพิ่มจุดแวะ</button><button class="b" data-act="addbreak">☕ แทรกเวลาพัก</button></div>
+    <div class="cat" style="margin-top:14px">${isEV ? "🔌" : "⛽"} จุด${isEV ? "ชาร์จ" : "เติมน้ำมัน"}ที่แนะนำ <span class="meta">(สถานี/ปั๊มจริง เหลือระยะวิ่ง ~30–50 กม. ตอนถึง · กด "ใช้เป็นจุดแวะ" เพื่อเพิ่มเข้าแผน)</span></div>
+    <div id="fuelBox"></div>
     <div class="row" style="border-top:1px solid var(--line);padding-top:10px;margin-top:12px">
       <button class="b" data-act="addday">＋ เพิ่มวันใหม่</button>
       <button class="b" data-act="delday">🗑 ลบวันนี้</button>
@@ -812,7 +814,6 @@ async function draw(day, picks, pts, seq, plan){
         <option value="keep" ${day.fill === "keep" ? "selected" : ""}>ใช้${isEV ? "แบต" : "น้ำมัน"}ที่เหลือต่อจากเมื่อวาน (ไม่${isEV ? "ชาร์จ" : "เติม"}ข้ามคืน)</option></select></label>`
       : `<div class="meta" style="margin-top:8px">วันแรก: เริ่มด้วย ${isEV ? "แบตเตอรี่" : "น้ำมัน"}ตาม % ที่กรอกด้านบน (หรือที่จุดเริ่มต้นที่ติดป้ายเติม/ชาร์จไว้)</div>`}
     <div class="meta" style="margin-top:6px">ที่พัก/ปลายทางที่ติดป้าย ⚡⛽ ระบบถือว่า${isEV ? "ชาร์จ" : "เติม"}ข้ามคืน วันถัดไปเริ่มที่ % ที่ตั้งไว้</div>
-    <div id="fuelBox"></div>
   </div>
 
   <!--C:rec-->
