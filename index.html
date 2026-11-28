@@ -184,7 +184,7 @@ body.nopanel #map{height:calc(100vh - 170px)!important;min-height:380px;position
    ======================================================================== */
 const DEFAULT_TRIP = { title: "", days: [] };
 
-const APP_VER = "2026-11-29-c";
+const APP_VER = "2026-11-29-d";
 const OSRM = "https://router.project-osrm.org";
 const LS = { trip: "trip.data.v1", sel: "trip.sel.v1", cache: "trip.cache.v1" };
 const $ = s => document.querySelector(s);
@@ -239,7 +239,7 @@ try{
   }
 }catch(e){}
 trip = cleanTrip(trip) || JSON.parse(JSON.stringify(DEFAULT_TRIP));
-let cur = 0, tableData = null, routeData = null, reqId = 0, curSeq = null;
+let lastRoutePts = null, cur = 0, tableData = null, routeData = null, reqId = 0, curSeq = null;
 // โหมดแสดงผล: แบบง่าย (เห็นเฉพาะที่ใช้บ่อย) / แบบเต็ม ผู้ร่วมทริปเริ่มที่แบบง่าย เจ้าของเริ่มที่แบบเต็ม
 let uiMode = ls.get("trip.ui.v1", null), extrasOpen = ls.get("trip.extras.v1", false), tipsSeen = ls.get("trip.tips.v1", false);
 const uiEff = () => uiMode || (isGuest() ? "simple" : "full");
@@ -321,6 +321,52 @@ async function resolveEvLabels(events, path){
 // kp = จุดเติม/ชาร์จที่ผู้ใช้รู้แล้วบนเส้นทาง [{pos, e, pct, name, kind}] — ถึงจุดนั้นก่อนหมด ไม่ต้องแนะนำปั๊มอื่น
 const FUEL_RES_NEAR = 30000, FUEL_RES_FAR = 50000, fuelPicks = {};
 // เลือกปั๊ม/สถานีจริงจากรายการ: ให้เหลือระยะวิ่งตอนถึง 30–50 กม. (ไกลสุดในช่วงนี้) ถ้าไม่มี เอาที่ไกลสุดก่อนช่วง 50 กม. ถ้ายังไม่มี เอาที่ใกล้สุดที่ยังถึงได้
+/* ---------- ประเภทถนน / เลี่ยงถนนเก็บเงิน / รถติด ---------- */
+const trafficRes = {};
+const ROAD_LBL = { hwy:"🛣️ ทางด่วน/มอเตอร์เวย์", nat:"🟦 ทางหลวงแผ่นดิน (เลขทางหลวง)", rural:"🟩 ทางหลวงชนบท/ท้องถิ่น", other:"⬜ ถนนทั่วไป/ถนนในเมือง/ไม่ทราบ" };
+function routeCtlHtml(){
+  const rd = routeData, m = rd && rd.roads, tot = rd ? rd.distance : 0, tr = trafficRes[cur];
+  const rows = m && tot > 0 ? ["hwy", "nat", "rural", "other"].filter(k => m[k] > 500).map(k =>
+    `<div class="sch"><span>${ROAD_LBL[k]}</span><span><b>${fmtKm(m[k])}</b> <span class="meta">(${Math.round(m[k] / tot * 100)}%)</span></span></div>`).join("") : "";
+  const toll = m && m.toll > 500 ? `<div class="warn" style="margin:6px 0">💰 มีช่วงถนนเก็บเงิน/ทางด่วนประมาณ <b>${fmtKm(m.toll)}</b> (ไม่มีข้อมูลอัตราค่าผ่านทาง ตรวจสอบค่าทางด่วนจากผู้ให้บริการ)</div>` : "";
+  return `<div class="cat" style="margin-top:12px">🛣️ ประเภทถนนของเส้นทางวันนี้ <span class="meta">(ประมาณการจากข้อมูลแผนที่)</span></div>
+    ${rows || '<div class="meta">ยังไม่มีข้อมูลประเภทถนน (ต้องต่ออินเทอร์เน็ตและคำนวณเส้นทางสำเร็จ)</div>'}${toll}
+    <div class="vgrid" style="margin-top:8px">
+      <label>เลือกเส้นทาง<select class="f" data-v="avoid">
+        <option value="" ${!avoidMode() ? "selected" : ""}>เร็วที่สุด (ปกติ)</option>
+        <option value="toll" ${avoidMode() === "toll" ? "selected" : ""}>เลี่ยงถนนเก็บเงิน</option>
+        <option value="motorway" ${avoidMode() === "motorway" ? "selected" : ""}>เลี่ยงทางด่วน/มอเตอร์เวย์</option></select></label>
+      <label>เผื่อรถติด (เพิ่มเวลาขับ)<select class="f" data-v="jam">${[0, 10, 20, 30, 50, 70, 100].map(n => `<option value="${n}" ${(Number(veh.jam) || 0) === n ? "selected" : ""}>${n ? "+" + n + "%" : "ไม่เผื่อ (เวลาปกติ)"}</option>`).join("")}</select></label>
+    </div>
+    ${avoidNote ? `<div class="warn">${esc(avoidNote)}</div>` : ""}
+    <div class="row"><button class="b" id="trafficBtn">🚦 เช็กรถติดจริงจาก Google</button></div>
+    ${tr ? (tr.err ? `<div class="warn">${esc(tr.err)}</div>` : `<div class="meta" id="trafficRes">🚦 Google (ออก ${esc(tr.when)}): ขับ <b>${fmtDur(tr.dur)}</b> เทียบเวลาปกติ ${fmtDur(tr.stat)} → <b>${tr.pct >= 0 ? "+" : ""}${tr.pct}%</b>
+      ${Math.abs(tr.pct) >= 1 ? `<button class="b" id="trafficApply" style="padding:2px 10px">ใช้ ${Math.max(0, tr.pct)}% เป็นตัวเผื่อรถติด</button>` : ""}</div>`) : `<div class="meta">* ข้อมูลรถติดจริงใช้โควต้า Google 1 ครั้งต่อการกด (ต้องเปิด Routes API ให้ key)</div>`}`;
+}
+async function checkTraffic(){
+  const day = trip.days[cur], pts = lastRoutePts, k = cur;
+  if (!day || !pts || pts.length < 2){ alert("ยังไม่มีเส้นทางให้เช็ก"); return; }
+  if (!gkey){ alert("ต้องมี Google API key (⚙️ → Google) และเปิด Routes API"); return; }
+  if (!googleAllowed()){ alert(cfgNow().on ? "ถึงเพดานการใช้ Google เดือนนี้แล้ว" : "เจ้าของปิดการใช้ Google อยู่"); return; }
+  if (pts.length > 27){ alert("จุดบนเส้นทางมากเกินไปสำหรับการเช็กรถติด (สูงสุด 25 จุดคั่น)"); return; }
+  const dep = departs[cur] || "08:00", want = day.date ? new Date(day.date + "T" + dep + ":00") : null;
+  const when = (want && want.getTime() > Date.now() + 120000) ? want : new Date(Date.now() + 120000);
+  const ll = p => ({ location:{ latLng:{ latitude:p.lat, longitude:p.lng } } });
+  const body = { origin: ll(pts[0]), destination: ll(pts[pts.length - 1]), intermediates: pts.slice(1, -1).map(ll), travelMode:"DRIVE",
+    routingPreference:"TRAFFIC_AWARE", departureTime: when.toISOString(), languageCode:"th-TH",
+    routeModifiers:{ avoidTolls: avoidMode() === "toll", avoidHighways: avoidMode() === "motorway" } };
+  const b = $("#trafficBtn"); if (b){ b.disabled = true; b.textContent = "กำลังเช็ก…"; }
+  try{
+    track("route");
+    const r = await fetch("https://routes.googleapis.com/directions/v2:computeRoutes", { method:"POST",
+      headers:{ "Content-Type":"application/json", "X-Goog-Api-Key": gkey, "X-Goog-FieldMask":"routes.duration,routes.staticDuration,routes.distanceMeters" }, body: JSON.stringify(body) });
+    const j = await r.json(); if (!r.ok) throw new Error(j.error?.message || r.status);
+    const rt = j.routes && j.routes[0]; if (!rt) throw new Error("ไม่พบเส้นทาง");
+    const dur = parseFloat(rt.duration), stat = parseFloat(rt.staticDuration || rt.duration);
+    trafficRes[k] = { dur, stat, pct: Math.round((dur / stat - 1) * 100), when: when.toLocaleString("th-TH", { weekday:"short", hour:"2-digit", minute:"2-digit" }) };
+  }catch(e){ trafficRes[k] = { err: "เช็กรถติดไม่สำเร็จ: " + (e.message || e) + " (ตรวจว่าเปิด Routes API ให้ key แล้ว)" }; }
+  update();
+}
 function brandPref(){ return typeof veh.brand === "string" ? veh.brand.trim() : (veh.type === "ev" ? "" : "PTT"); }
 function brandRe(b){
   const t = String(b || "").trim().toLowerCase(); if (!t) return null;
@@ -548,15 +594,42 @@ async function fetchJSON(url, ms = 12000){
   finally{ clearTimeout(t); }
 }
 
+// ตัวเลือกเส้นทาง (เก็บใน veh เพื่อซิงก์ให้ทั้งกลุ่ม): avoid = "toll" เลี่ยงถนนเก็บเงิน · "motorway" เลี่ยงทางด่วน · jam = เผื่อรถติด (%)
+const avoidMode = () => (veh.avoid === "toll" || veh.avoid === "motorway") ? veh.avoid : "";
+const jamFactor = () => 1 + Math.min(100, Math.max(0, Number(veh.jam) || 0)) / 100;
+let avoidNote = "";
+async function osrmGet(path){             // ลองแบบเลี่ยงถนนก่อน ถ้าเซิร์ฟเวอร์ไม่รองรับ ใช้เส้นทางปกติและแจ้งเตือน
+  const av = avoidMode(); avoidNote = "";
+  if (av){
+    try{ const j = await fetchJSON(`${OSRM}${path}${path.includes("?") ? "&" : "?"}exclude=${av}`); if (j.code === "Ok") return j; }catch(e){}
+    avoidNote = "เซิร์ฟเวอร์เส้นทางหา" + (av === "toll" ? "เส้นทางเลี่ยงถนนเก็บเงิน" : "เส้นทางเลี่ยงทางด่วน") + "ไม่ได้ จึงแสดงเส้นทางปกติ";
+  }
+  return fetchJSON(`${OSRM}${path}`);
+}
+// แยกประเภทถนนจากขั้นตอนเส้นทางของ OSRM (ประมาณการจากป้ายทางหลวง/ชั้นถนน ไม่ใช่ข้อมูลทางการ)
+function roadMix(route){
+  const m = { hwy:0, nat:0, rural:0, other:0, toll:0 };
+  (route.legs || []).forEach(l => (l.steps || []).forEach(st => {
+    const d = st.distance || 0, cl = new Set(); (st.intersections || []).forEach(x => (x.classes || []).forEach(c => cl.add(c)));
+    const ref = String(st.ref || "").trim();
+    if (cl.has("toll")) m.toll += d;
+    if (cl.has("motorway")) m.hwy += d;
+    else if (/^[ก-ฮ]{1,3}[.\s]?\s*\d{2,5}/.test(ref)) m.rural += d;
+    else if (/^\d{1,4}$/.test(ref) || /^(AH|ทล\.?)\s*\d+/i.test(ref)) m.nat += d;
+    else m.other += d;
+  }));
+  return m;
+}
+
 // ตารางระยะ/เวลา จากจุดหลักทุกจุด (ต้นทาง, จุดหมายหลัก, ปลายทาง) ไปยังทุกจุด (รวมจุดแวะ)
 async function getTable(day){
   const mains = [day.start, ...(day.vias || []), day.end], M = mains.length, pts = [...mains, ...day.stops];
-  const key = "T2|" + M + "|" + coordStr(pts);
+  const key = "T3|" + avoidMode() + "|" + M + "|" + coordStr(pts);
   let T = cache[key];
   if (!T){
     try{
       const src = mains.map((_, i) => i).join(";");
-      const j = await fetchJSON(`${OSRM}/table/v1/driving/${coordStr(pts)}?sources=${src}&annotations=duration,distance`);
+      const j = await osrmGet(`/table/v1/driving/${coordStr(pts)}?sources=${src}&annotations=duration,distance`);
       if (j.code !== "Ok") throw 0;
       const dist = [], dur = [];
       for (let i = 0; i < M; i++){
@@ -566,11 +639,13 @@ async function getTable(day){
           dist[i].push(j.distances[i][k] ?? e.distance); dur[i].push(j.durations[i][k] ?? e.duration);
         }
       }
-      T = { M, dist, dur }; cache[key] = T; saveCache();
+      T = { M, dist, dur }; if (!avoidNote){ cache[key] = T; saveCache(); }
     }catch(e){
       T = { M, est:true, dist: mains.map(m => pts.map(p => estimate(m, p).distance)), dur: mains.map(m => pts.map(p => estimate(m, p).duration)) };
     }
   }
+  const f = jamFactor();
+  if (f !== 1) T = Object.assign({}, T, { dur: T.dur.map(r => r.map(x => x * f)) });
   // จุดแวะแต่ละจุดอยู่ในช่วง (leg) ไหน — ดูจากระยะอ้อมน้อยที่สุด
   T.info = day.stops.map((_, i) => {
     const k = M + i; let best = null;
@@ -587,19 +662,22 @@ async function getTable(day){
 
 // เส้นทางจริงผ่านจุดแวะที่เลือก (เรียงตามระยะจากต้นทาง)
 async function getRoute(pts){
-  const key = "R|" + coordStr(pts);
-  if (cache[key]) return cache[key];
-  try{
-    const j = await fetchJSON(`${OSRM}/route/v1/driving/${coordStr(pts)}?overview=full&geometries=geojson`);
-    if (j.code !== "Ok") throw 0;
-    const r = j.routes[0];
-    const out = { distance: r.distance, duration: r.duration, legs: r.legs.map(l => ({ distance:l.distance, duration:l.duration })), geometry: slimGeom(r.geometry) };
-    cache[key] = out; saveCache();
-    return out;
-  }catch(e){
-    const legs = []; for (let i=0;i<pts.length-1;i++) legs.push(estimate(pts[i], pts[i+1]));
-    return { distance: legs.reduce((s,l)=>s+l.distance,0), duration: legs.reduce((s,l)=>s+l.duration,0), legs, geometry: null, est: true };
+  const key = "R2|" + avoidMode() + "|" + coordStr(pts);
+  let out = cache[key];
+  if (!out){
+    try{
+      const j = await osrmGet(`/route/v1/driving/${coordStr(pts)}?overview=full&geometries=geojson&steps=true`);
+      if (j.code !== "Ok") throw 0;
+      const r = j.routes[0];
+      out = { distance: r.distance, duration: r.duration, legs: r.legs.map(l => ({ distance:l.distance, duration:l.duration })), geometry: slimGeom(r.geometry), roads: roadMix(r) };
+      if (!avoidNote){ cache[key] = out; saveCache(); }
+    }catch(e){
+      const legs = []; for (let i=0;i<pts.length-1;i++) legs.push(estimate(pts[i], pts[i+1]));
+      return { distance: legs.reduce((s,l)=>s+l.distance,0), duration: legs.reduce((s,l)=>s+l.duration,0) * jamFactor(), legs, geometry: null, est: true };
+    }
   }
+  const f = jamFactor();
+  return f === 1 ? out : Object.assign({}, out, { duration: out.duration * f, legs: out.legs.map(l => Object.assign({}, l, { duration: l.duration * f })) });
 }
 
 /* ---------- วาด UI ---------- */
@@ -687,7 +765,7 @@ async function update(){
   if (!trip.days[cur] || !tableData) return;
   const my = ++reqId, day = trip.days[cur], T = tableData;
   const { picks, seq, pts } = buildSeq(day, T, selectedIdx());
-  routeData = await getRoute(pts);
+  routeData = await getRoute(pts); lastRoutePts = pts;
   if (my !== reqId) return;
   const sa = await startAvailFor(cur);
   if (my !== reqId) return;
@@ -833,6 +911,7 @@ async function draw(day, picks, pts, seq, plan){
       <div><b>${plan.remain == null ? "-" : Math.round(plan.remain/1000) + " กม."}</b><span>ระยะวิ่งคงเหลือเมื่อถึงปลายทาง</span></div>
       <div style="grid-column:1/-1"><b>${fmtDur(totalMin*60)}</b><span>รวมทั้งวัน (ขับ + แวะ + ${isEV ? "ชาร์จ" : "เติมน้ำมัน"})</span></div>
     </div>
+    ${routeCtlHtml()}
   </div>
 
   <!--C:veh-->
@@ -911,6 +990,8 @@ async function draw(day, picks, pts, seq, plan){
   // events
   document.querySelectorAll("[data-ui]").forEach(b => b.onclick = () => { uiMode = b.dataset.ui; ls.set("trip.ui.v1", uiMode); update(); });
   if ($("#helpBtn")) $("#helpBtn").onclick = openHelp;
+  if ($("#trafficBtn")) $("#trafficBtn").onclick = checkTraffic;
+  if ($("#trafficApply")) $("#trafficApply").onclick = () => { veh.jam = Math.max(0, trafficRes[cur].pct); ls.set("trip.veh.v1", veh); delete trafficRes[cur]; load(); };
   if ($("#tipsOk")) $("#tipsOk").onclick = () => { tipsSeen = true; ls.set("trip.tips.v1", true); update(); };
   if ($("#extrasToggle")) $("#extrasToggle").onclick = e => {
     const nowOpen = $("#extras").hidden; if (simple) { extrasOpen = nowOpen; ls.set("trip.extras.v1", extrasOpen); }
@@ -932,6 +1013,8 @@ async function draw(day, picks, pts, seq, plan){
     if (k === "type"){ veh.type = el.value; recMem = {}; }
     else if (k === "name") veh.name = el.value;
     else if (k === "brand") veh.brand = el.value.trim();
+    else if (k === "avoid"){ veh.avoid = el.value; ls.set("trip.veh.v1", veh); load(); return; }
+    else if (k === "jam"){ veh.jam = +el.value || 0; ls.set("trip.veh.v1", veh); load(); return; }
     else veh[k] = el.value === "" ? "" : Math.max(0, +el.value || 0);
     ls.set("trip.veh.v1", veh); update();
   });
@@ -1624,6 +1707,8 @@ function cleanVeh(v){
   if (!v) return null; const n = x => numOrNull(x) === null ? "" : Math.max(0, +x);
   const o = { type: v.type === "ev" ? "ev" : "fuel", name: str(v.name, 60), range: n(v.range), level: n(v.level), warn: n(v.warn), rest: n(v.rest) };
   if (typeof v.brand === "string") o.brand = str(v.brand, 30);
+  if (v.avoid === "toll" || v.avoid === "motorway") o.avoid = v.avoid;
+  if (numOrNull(v.jam) !== null && +v.jam > 0) o.jam = Math.min(100, Math.round(+v.jam));
   return o;
 }
 const planObj = withVeh => ({ app:"family-trip-planner", v:1, trip, sel, stays, departs, veh: withVeh ? veh : undefined });
@@ -2032,7 +2117,7 @@ function cfgNow(){
 }
 function useNow(){
   const { ym, d } = ymd(), u = (sync ? (ctl && ctl.use && ctl.use[ym]) : localUse[ym]) || {};
-  return { search: u.search || 0, photo: u.photo || 0, map: u.map || 0, total: u.total || 0, today: u["d" + d] || 0 };
+  return { search: u.search || 0, photo: u.photo || 0, map: u.map || 0, route: u.route || 0, total: u.total || 0, today: u["d" + d] || 0 };
 }
 function track(kind){
   const { ym, d } = ymd();
@@ -2057,12 +2142,24 @@ function googleLine(){
   if (sync && c.gid) return `🔒 เจ้าของแชร์ Google ให้กลุ่มแล้ว <a href="#" id="gunlock">ใส่รหัสผ่านเพื่อใช้</a>${q}`;
   return "ตอนนี้ใช้ข้อมูลฟรีจาก OpenStreetMap (ไม่มีคะแนนรีวิว)";
 }
+function prevMonths(){
+  const all = (sync ? (ctl && ctl.use) : localUse) || {}, cur = ymd().ym;
+  const ms = Object.keys(all).filter(k => /^\d{4}-?\d{2}$/.test(k) && k !== cur).sort().slice(-3).reverse();
+  return ms.length ? "เดือนก่อนหน้า: " + ms.map(k => `${k} = ${(all[k] && all[k].total) || 0} ครั้ง`).join(" · ") : "";
+}
 function renderUse(){
   const e = $("#guse"); if (!e) return;
   const c = cfgNow(), u = useNow(), pct = c.limit > 0 ? Math.min(100, Math.round(u.total / c.limit * 100)) : 0;
-  e.innerHTML = `เดือนนี้ใช้ไป <b>${u.total}${c.limit > 0 ? " / " + c.limit : ""}</b> ครั้ง (ค้นหา ${u.search} · รูป ${u.photo} · แผนที่ ${u.map}) · วันนี้ ${u.today}
+  e.innerHTML = `เดือนนี้ใช้ไป <b>${u.total}${c.limit > 0 ? " / " + c.limit : ""}</b> ครั้ง (ค้นหา ${u.search} · รูป ${u.photo} · แผนที่ ${u.map} · รถติด ${u.route}) · วันนี้ ${u.today}
     <div style="height:8px;background:var(--line);border-radius:6px;margin:6px 0"><div style="height:8px;width:${pct}%;background:${pct >= 90 ? "var(--red)" : "var(--pri)"};border-radius:6px"></div></div>
-    <span style="font-size:12px">* นับเฉพาะการเรียกจากแอปนี้ (ประมาณการ) ยอดจริงดูที่ Google Cloud → Metrics</span>`;
+    <div style="font-size:12px;color:var(--mute)">${prevMonths()}</div>
+    <div style="font-size:12px;margin-top:6px">* ตัวเลขนี้นับเฉพาะการเรียกจากแอปนี้ (ประมาณการ) <b>ยอดจริงและค่าใช้จ่าย</b> ต้องดูที่ Google Cloud (ต้องล็อกอินบัญชีเจ้าของ key):</div>
+    <div class="row" style="margin-top:4px">
+      <a class="b" target="_blank" rel="noopener" href="https://console.cloud.google.com/apis/dashboard">📈 ยอดเรียกใช้ทุก API</a>
+      <a class="b" target="_blank" rel="noopener" href="https://console.cloud.google.com/billing">💳 ค่าใช้จ่าย/งบ</a>
+      <a class="b" target="_blank" rel="noopener" href="https://console.cloud.google.com/apis/api/places.googleapis.com/metrics">Places</a>
+      <a class="b" target="_blank" rel="noopener" href="https://console.cloud.google.com/apis/api/routes.googleapis.com/metrics">Routes</a>
+      <a class="b" target="_blank" rel="noopener" href="https://console.cloud.google.com/apis/api/maps-backend.googleapis.com/metrics">Maps JS</a></div>`;
 }
 function refreshGoogleUI(){
   const g = $("#gline");
