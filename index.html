@@ -63,6 +63,10 @@ details summary{cursor:pointer;font-weight:600}
 .st{padding:8px 0;border-top:1px solid var(--line);font-size:14px}
 .st a{color:var(--pri)}
 .evh{font-weight:600;margin-top:10px}
+.locbar{display:flex;flex-wrap:wrap;gap:6px;max-width:1200px;margin:0 auto;padding:0 16px 4px}
+.locbar .b{padding:5px 10px;font-size:13px}
+.locbar .b.on{background:var(--pri);color:var(--onpri);border-color:var(--pri)}
+.locbar .mate{border-color:#db2777;color:#db2777}
 .fsec{--fc:#d97706;--fbg:#fff7ed;margin-top:16px;border:2px solid var(--fc);border-radius:14px;overflow:hidden;background:var(--fbg)}
 .fsec.ev{--fc:#7c3aed;--fbg:#f5f3ff}
 .fsec .fh{background:var(--fc);color:#fff;padding:9px 12px;font-weight:700;font-size:15px}
@@ -150,12 +154,14 @@ body.nopanel #map{height:calc(100vh - 170px)!important;min-height:380px;position
     <div class="sub" id="syncStat" style="color:var(--pri);font-weight:600"></div>
   </div>
   <div style="display:flex;gap:6px;flex:none">
+    <button class="b" id="tripsBtn" aria-label="ทริปของฉัน" style="font-size:15px">🗂 <span id="tripsName"></span></button>
     <button class="b" id="panelBtn" aria-label="ซ่อน/แสดงแผงด้านขวา" style="font-size:15px">📋 ซ่อนแผง</button>
     <button class="b" id="themeBtn" aria-label="สลับธีม" style="font-size:15px">☀️ สว่าง</button>
     <button class="b" id="setBtn" aria-label="ตั้งค่า" style="font-size:15px">⚙️</button>
   </div>
 </header>
 <div class="tabs" id="tabs"></div>
+<div id="locbar" class="locbar"></div>
 <main>
   <div id="map"></div>
   <div id="panel"></div>
@@ -178,7 +184,7 @@ body.nopanel #map{height:calc(100vh - 170px)!important;min-height:380px;position
    ======================================================================== */
 const DEFAULT_TRIP = { title: "", days: [] };
 
-const APP_VER = "2026-11-29-b";
+const APP_VER = "2026-11-29-c";
 const OSRM = "https://router.project-osrm.org";
 const LS = { trip: "trip.data.v1", sel: "trip.sel.v1", cache: "trip.cache.v1" };
 const $ = s => document.querySelector(s);
@@ -1660,7 +1666,8 @@ function importFromHash(){
     const inv = parseInvite(j[1]);
     try{ history.replaceState(null, "", location.pathname + location.search); }catch(e){}
     if (!inv){ alert("ลิงก์เชิญไม่ถูกต้อง"); return; }
-    if (confirm("เข้าร่วมทริปที่แชร์ร่วมกัน? ทุกคนในกลุ่มจะเห็นและแก้แผนเดียวกันได้")) joinSync(inv.db, inv.id);
+    if (sync || trip.days.length) joinInvite(inv);
+    else if (confirm("เข้าร่วมทริปที่แชร์ร่วมกัน? ทุกคนในกลุ่มจะเห็นและแก้แผนเดียวกันได้")) joinSync(inv.db, inv.id);
     return;
   }
   const m = location.hash.match(/^#plan=(.+)$/); if (!m) return;
@@ -2001,7 +2008,7 @@ function renderSync(){
     };
     $("#sjoin").onclick = async () => {
       const inv = parseInvite($("#sinv").value); if (!inv){ alert("ลิงก์หรือรหัสเชิญไม่ถูกต้อง"); return; }
-      if (await joinSync(inv.db, inv.id)) closeModal();
+      if (await joinInvite(inv)) closeModal();
     };
   }
 }
@@ -2508,6 +2515,7 @@ function drawMapBody(day, picks, seq){
     all.push(s);
   });
   MAP.fit(all);
+  drawPeople();
 }
 
 function setFont(f){
@@ -2555,8 +2563,192 @@ applyPanel(); applyRoleUI();
 mapP = initMap();
 renderTabs();
 load();
+/* ---------- หลายทริปในเครื่องเดียว (ทริปของฉัน) ---------- */
+const WS_KEYS = ["trip.data.v1", "trip.sel.v1", "trip.stay.v1", "trip.dep.v1", "trip.veh.v1", "trip.sync.v1", "trip.role.v1", "trip.tkey.v1", "trip.gid.v1"];
+const wsRaw = {
+  get(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } },
+  set(k, v){ try{ if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); }catch(e){} }
+};
+function wsIdx(){
+  let x = ls.get("trips.idx.v1", null);
+  if (!x || !Array.isArray(x.list) || !x.list.length) x = { cur:"t1", list:[{ id:"t1", name:"" }] };
+  if (!x.list.some(t => t.id === x.cur)) x.cur = x.list[0].id;
+  return x;
+}
+const wsSaveIdx = x => ls.set("trips.idx.v1", x);
+function wsStash(id){
+  const o = {}; WS_KEYS.forEach(k => { o[k] = wsRaw.get(k); });
+  if (gsrc === "group"){ o.gk = wsRaw.get(GKEY); o.gs = "group"; }
+  wsRaw.set("trip.ws." + id, JSON.stringify(o));
+}
+function wsApply(id){
+  let o = {}; try{ o = JSON.parse(wsRaw.get("trip.ws." + id) || "{}") || {}; }catch(e){}
+  WS_KEYS.forEach(k => wsRaw.set(k, o[k] == null ? null : o[k]));
+  if (gsrc === "group"){ wsRaw.set(GKEY, null); wsRaw.set("trip.gsrc.v1", null); }
+  if (o.gs === "group"){ wsRaw.set(GKEY, o.gk); wsRaw.set("trip.gsrc.v1", JSON.stringify("group")); }
+}
+function wsInfo(id){
+  const x = wsIdx();
+  if (id === x.cur) return { title: trip.title || "", sync: sync, role };
+  let o = {}; try{ o = JSON.parse(wsRaw.get("trip.ws." + id) || "{}") || {}; }catch(e){}
+  const j = k => { try{ return o[k] ? JSON.parse(o[k]) : null; }catch(e){ return null; } };
+  const t = j("trip.data.v1"); return { title: (t && t.title) || "", sync: j("trip.sync.v1"), role: j("trip.role.v1") };
+}
+function wsName(t, i){ return (t.name || "").trim() || wsInfo(t.id).title || ("ทริป " + (i + 1)); }
+async function wsLeave(){ if (pushTimer){ clearTimeout(pushTimer); try{ await pushNow(); }catch(e){} } }
+async function switchTrip(id){
+  const x = wsIdx(); if (id === x.cur) return;
+  await wsLeave(); await stopLoc(true);
+  wsStash(x.cur); wsApply(id); x.cur = id; wsSaveIdx(x); location.reload();
+}
+async function newTrip(name, invite){
+  const x = wsIdx(); await wsLeave(); await stopLoc(true);
+  wsStash(x.cur); WS_KEYS.forEach(k => wsRaw.set(k, null));
+  if (gsrc === "group"){ wsRaw.set(GKEY, null); wsRaw.set("trip.gsrc.v1", null); }
+  const id = "t" + Date.now().toString(36); x.list.push({ id, name: name || "" }); x.cur = id; wsSaveIdx(x);
+  if (invite) wsRaw.set("trip.autojoin.v1", JSON.stringify(invite));
+  location.reload();
+}
+async function joinInvite(inv){
+  const x = wsIdx();
+  if (sync && sync.id === inv.id){ alert("คุณอยู่ในทริปนี้แล้ว"); return false; }
+  const dup = x.list.find(t => t.id !== x.cur && (wsInfo(t.id).sync || {}).id === inv.id);
+  if (dup){ if (confirm("มีทริปนี้ในรายการแล้ว เปิดทริปนั้นเลยไหม?")) switchTrip(dup.id); return false; }
+  if (!sync && !trip.days.length) return joinSync(inv.db, inv.id);
+  if (!confirm("เปิดทริปที่แชร์นี้เป็น \"ทริปใหม่\"?\n(ทริปปัจจุบันยังเก็บไว้ในรายการ สลับได้ที่ปุ่ม 🗂 ทริป)")) return false;
+  newTrip("", inv); return true;
+}
+function updTripsBtn(){
+  const b = $("#tripsName"); if (!b) return; const x = wsIdx(), i = x.list.findIndex(t => t.id === x.cur);
+  const n = wsName(x.list[i], i); b.textContent = n.length > 14 ? n.slice(0, 13) + "…" : n;
+}
+function openTrips(){
+  const m = $("#modal"); m.hidden = false; const x = wsIdx();
+  const rows = x.list.map((t, i) => {
+    const inf = wsInfo(t.id), isCur = t.id === x.cur;
+    const tag = inf.sync ? (inf.role === "guest" ? "👥 ผู้ร่วมทริป" : "👨‍👩‍👧 แชร์ร่วมกัน (เจ้าของ)") : "📱 ในเครื่องนี้";
+    return `<div class="sch" style="flex-wrap:wrap;${isCur ? "border:2px solid var(--pri);border-radius:10px;padding:6px 8px" : ""}">
+      <span><b>${esc(wsName(t, i))}</b> ${isCur ? '<span class="pill">ทริปที่เปิดอยู่</span>' : ""}<br><span class="meta">${tag}</span></span>
+      <span style="display:flex;gap:6px">${isCur ? "" : `<button class="b p" data-tgo="${i}">เปิด</button>`}
+        <button class="b" data-tren="${i}" aria-label="เปลี่ยนชื่อ">✏️</button>
+        ${x.list.length > 1 ? `<button class="b" data-tdel="${i}" aria-label="ลบ">🗑</button>` : ""}</span></div>`;
+  }).join("");
+  m.innerHTML = `<div class="mbox"><h2>🗂 ทริปของฉัน</h2>
+    <p class="meta">เก็บได้หลายทริปในเครื่องนี้ แต่ละทริปมีแผน ข้อมูลรถ และการแชร์ของตัวเอง</p>${rows}
+    <div class="row"><button class="b p" id="tnew">＋ ทริปใหม่ (ว่าง)</button></div>
+    <div class="cat">🔗 เข้าร่วมทริปอื่นด้วยลิงก์เชิญ</div>
+    <input class="f" id="tinv" placeholder="วางลิงก์หรือรหัสเชิญ" autocomplete="off">
+    <div class="row"><button class="b" id="tjoin">เข้าร่วมเป็นทริปใหม่</button><button class="b" id="tx">ปิด</button></div></div>`;
+  $("#tx").onclick = closeModal; m.onclick = e => { if (e.target === m) closeModal(); };
+  m.querySelectorAll("[data-tgo]").forEach(b => b.onclick = () => switchTrip(x.list[+b.dataset.tgo].id));
+  m.querySelectorAll("[data-tren]").forEach(b => b.onclick = () => {
+    const i = +b.dataset.tren, n = prompt("ชื่อทริป", wsName(x.list[i], i)); if (n == null) return;
+    const y = wsIdx(); y.list[i].name = n.trim().slice(0, 40); wsSaveIdx(y); updTripsBtn(); openTrips();
+  });
+  m.querySelectorAll("[data-tdel]").forEach(b => b.onclick = async () => {
+    const i = +b.dataset.tdel, t = x.list[i];
+    if (!confirm("ลบทริป \"" + wsName(t, i) + "\" ออกจากเครื่องนี้?\n(ข้อมูลที่แชร์ไว้บน Firebase ยังอยู่ แต่ถ้าไม่มีลิงก์เชิญเก็บไว้ จะกลับมาเข้าทริปนี้ไม่ได้)")) return;
+    const y = wsIdx(); y.list.splice(i, 1);
+    if (t.id === x.cur){ await stopLoc(true); wsApply(y.list[0].id); y.cur = y.list[0].id; wsSaveIdx(y); wsRaw.set("trip.ws." + t.id, null); location.reload(); return; }
+    wsRaw.set("trip.ws." + t.id, null); wsSaveIdx(y); openTrips();
+  });
+  $("#tnew").onclick = () => { const n = prompt("ชื่อทริปใหม่ (ไม่บังคับ)", ""); if (n === null) return; newTrip(n.trim().slice(0, 40)); };
+  $("#tjoin").onclick = async () => {
+    const inv = parseInvite($("#tinv").value); if (!inv){ alert("ลิงก์หรือรหัสเชิญไม่ถูกต้อง"); return; }
+    closeModal(); await joinInvite(inv);
+  };
+}
+$("#tripsBtn").onclick = openTrips; updTripsBtn();
+
+/* ---------- ตำแหน่งของฉัน + ตำแหน่งสมาชิกในกลุ่ม ---------- */
+let myPos = null, locWatch = null, locShow = ls.get("trip.locshow.v1", false), locShare = ls.get("trip.locshare.v1", false);
+let myName = ls.get("trip.me.v1", ""), mates = {}, lastLocSent = 0, locErr = "";
+const ago = t => { const s = Math.max(0, (Date.now() - t) / 1000); return s < 60 ? "เมื่อสักครู่" : s < 3600 ? Math.round(s / 60) + " นาทีที่แล้ว" : Math.round(s / 3600) + " ชม.ที่แล้ว"; };
+function startLoc(){
+  if (locWatch != null) return true;
+  if (!navigator.geolocation || (location.protocol === "file:")){ alert("ใช้ตำแหน่งได้เมื่อเปิดเว็บผ่าน https (เช่น GitHub Pages) บนเบราว์เซอร์ที่รองรับ"); return false; }
+  locWatch = navigator.geolocation.watchPosition(p => {
+    myPos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, t: Date.now() }; locErr = "";
+    drawPeople(); renderLocBar(); sendLoc();
+  }, err => {
+    locErr = err.code === 1 ? "ไม่ได้รับอนุญาตให้ใช้ตำแหน่ง (เปิดสิทธิ์ตำแหน่งให้เว็บนี้ในเบราว์เซอร์)" : "หาตำแหน่งไม่ได้ ลองออกที่โล่งหรือเปิด GPS";
+    if (err.code === 1){ locShow = false; locShare = false; ls.set("trip.locshow.v1", false); ls.set("trip.locshare.v1", false); stopLoc(); }
+    renderLocBar();
+  }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 25000 });
+  return true;
+}
+async function stopLoc(force){
+  if (locWatch != null && (force || (!locShow && !locShare))){ navigator.geolocation.clearWatch(locWatch); locWatch = null; }
+  if (sync && (force || !locShare)){ try{ await fetch(`${sync.db}/trips/${sync.id}/loc/${cid}.json`, { method: "DELETE", keepalive: true }); }catch(e){} }
+  if (!locShow && MAP) MAP.clear("me");
+}
+async function sendLoc(){
+  if (!locShare || !sync || !myPos || Date.now() - lastLocSent < 15000) return;
+  lastLocSent = Date.now();
+  try{
+    const data = { n: myName || "สมาชิก", lat: +myPos.lat.toFixed(5), lng: +myPos.lng.toFixed(5) };
+    const body = tkey ? Object.assign(await aesEnc(tkey.key, JSON.stringify(data)), { t: Date.now() }) : Object.assign(data, { t: Date.now() });
+    await fetch(`${sync.db}/trips/${sync.id}/loc/${cid}.json`, { method: "PUT", body: JSON.stringify(body) });
+  }catch(e){}
+}
+async function pollLoc(){
+  if (!sync) { if (Object.keys(mates).length){ mates = {}; drawPeople(); renderLocBar(); } return; }
+  try{
+    const o = await fetchJSON(`${sync.db}/trips/${sync.id}/loc.json`, 8000) || {}, next = {};
+    for (const k of Object.keys(o)){
+      if (k === cid) continue; let v = o[k]; if (!v) continue;
+      try{ if (isEnc(v)){ if (!tkey) continue; v = Object.assign(JSON.parse(await aesDec(tkey.key, v)), { t: v.t }); } }catch(e){ continue; }
+      if (typeof v.lat !== "number" || typeof v.lng !== "number" || !(Date.now() - v.t < 3600e3)) continue;
+      next[k] = { n: String(v.n || "สมาชิก").slice(0, 20), lat: v.lat, lng: v.lng, t: v.t };
+    }
+    mates = next; drawPeople(); renderLocBar(); sendLoc();
+  }catch(e){}
+}
+function drawPeople(){
+  if (!MAP) return;
+  try{
+    MAP.clear("me"); MAP.clear("mate");
+    if (locShow && myPos) MAP.marker({ lat: myPos.lat, lng: myPos.lng, label: "📍", color: "#2563eb", name: "ฉันอยู่ที่นี่", z: 900, tag: "me", popup: popEl(`<b>ฉันอยู่ที่นี่</b><br>ความแม่นยำ ~${Math.round(myPos.acc || 0)} ม.`) });
+    Object.values(mates).forEach(v => MAP.marker({ lat: v.lat, lng: v.lng, label: esc(v.n.slice(0, 1)), color: "#db2777", name: v.n, z: 800, tag: "mate", popup: popEl(`<b>${esc(v.n)}</b><br>${ago(v.t)}`) }));
+  }catch(e){}
+}
+function renderLocBar(){
+  const el = $("#locbar"); if (!el) return;
+  const mt = Object.values(mates).sort((a, b) => b.t - a.t);
+  el.innerHTML = `<button class="b ${locShow ? "on" : ""}" id="lbShow">📍 ${locShow ? "ซ่อนตำแหน่งฉัน" : "แสดงตำแหน่งฉัน"}</button>`
+    + (locShow && myPos ? `<button class="b" id="lbGo">🎯 ไปที่ฉัน</button>` : "")
+    + (sync ? `<button class="b ${locShare ? "on" : ""}" id="lbShare">👥 ${locShare ? "หยุดแชร์ตำแหน่ง" : "แชร์ตำแหน่งให้กลุ่ม"}</button>` : "")
+    + mt.map((v, i) => `<button class="b mate" data-mate="${i}">🧭 ${esc(v.n)} · ${ago(v.t)}</button>`).join("")
+    + (locErr ? `<span class="warn" style="flex-basis:100%">${esc(locErr)}</span>` : "")
+    + (locShare ? `<span class="meta" style="flex-basis:100%">กำลังแชร์ตำแหน่งในชื่อ "${esc(myName || "สมาชิก")}" — ต้องเปิดหน้านี้ค้างไว้ · ${tkey ? "เข้ารหัสด้วยรหัสผ่านทริปแล้ว" : "ยังไม่ได้เข้ารหัส (ตั้งรหัสผ่านทริปเพื่อเข้ารหัส)"}</span>` : "");
+  $("#lbShow").onclick = () => {
+    locShow = !locShow; ls.set("trip.locshow.v1", locShow);
+    if (locShow){ if (!startLoc()){ locShow = false; ls.set("trip.locshow.v1", false); } } else stopLoc();
+    drawPeople(); renderLocBar();
+  };
+  if ($("#lbGo")) $("#lbGo").onclick = () => { if (MAP && myPos) MAP.view(myPos.lat, myPos.lng, 15); };
+  if ($("#lbShare")) $("#lbShare").onclick = () => {
+    if (!locShare){
+      const n = prompt("ชื่อที่จะแสดงให้คนอื่นในกลุ่มเห็น", myName || ""); if (n === null) return;
+      myName = n.trim().slice(0, 20) || "สมาชิก"; ls.set("trip.me.v1", myName);
+      if (!startLoc()) return; locShare = true; ls.set("trip.locshare.v1", true); lastLocSent = 0; sendLoc();
+    } else { locShare = false; ls.set("trip.locshare.v1", false); stopLoc(); }
+    renderLocBar();
+  };
+  el.querySelectorAll("[data-mate]").forEach(b => b.onclick = () => { const v = mt[+b.dataset.mate]; if (MAP && v) MAP.view(v.lat, v.lng, 14); });
+}
+renderLocBar();
+setInterval(pollLoc, 8000); setTimeout(pollLoc, 1500);
+window.addEventListener("pagehide", () => { if (locShare && sync) try{ fetch(`${sync.db}/trips/${sync.id}/loc/${cid}.json`, { method: "DELETE", keepalive: true }); }catch(e){} });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && locShare){ lastLocSent = 0; sendLoc(); } });
+(async () => {      // กลับมาเปิดหน้าอีกครั้ง: ถ้าเคยอนุญาตตำแหน่งไว้แล้ว เริ่มติดตามต่อเอง
+  if (!(locShow || locShare) || !navigator.permissions) return;
+  try{ const p = await navigator.permissions.query({ name: "geolocation" }); if (p.state === "granted") startLoc(); }catch(e){}
+})();
+
 importFromHash();
 initSync();
+{ const aj = ls.get("trip.autojoin.v1", null); if (aj){ ls.set("trip.autojoin.v1", null); setTimeout(() => joinSync(aj.db, aj.id).then(() => updTripsBtn()), 300); } }
 window.addEventListener("hashchange", importFromHash);   // วางลิงก์เชิญในแท็บที่เปิดเว็บอยู่แล้ว หน้าไม่โหลดใหม่ ต้องจับการเปลี่ยน hash
 </script>
 </body>
