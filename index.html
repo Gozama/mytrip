@@ -178,7 +178,7 @@ body.nopanel #map{height:calc(100vh - 170px)!important;min-height:380px;position
    ======================================================================== */
 const DEFAULT_TRIP = { title: "", days: [] };
 
-const APP_VER = "2026-11-29-a";
+const APP_VER = "2026-11-29-b";
 const OSRM = "https://router.project-osrm.org";
 const LS = { trip: "trip.data.v1", sel: "trip.sel.v1", cache: "trip.cache.v1" };
 const $ = s => document.querySelector(s);
@@ -315,7 +315,22 @@ async function resolveEvLabels(events, path){
 // kp = จุดเติม/ชาร์จที่ผู้ใช้รู้แล้วบนเส้นทาง [{pos, e, pct, name, kind}] — ถึงจุดนั้นก่อนหมด ไม่ต้องแนะนำปั๊มอื่น
 const FUEL_RES_NEAR = 30000, FUEL_RES_FAR = 50000, fuelPicks = {};
 // เลือกปั๊ม/สถานีจริงจากรายการ: ให้เหลือระยะวิ่งตอนถึง 30–50 กม. (ไกลสุดในช่วงนี้) ถ้าไม่มี เอาที่ไกลสุดก่อนช่วง 50 กม. ถ้ายังไม่มี เอาที่ใกล้สุดที่ยังถึงได้
+function brandPref(){ return typeof veh.brand === "string" ? veh.brand.trim() : (veh.type === "ev" ? "" : "PTT"); }
+function brandRe(b){
+  const t = String(b || "").trim().toLowerCase(); if (!t) return null;
+  if (/^(ptt|ปตท\.?|ปตท)$/.test(t)) return /ptt|ปตท|ป\.ต\.ท|พีทีที/i;
+  return new RegExp(t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+}
+const isBrand = (s, re) => !!re && re.test([s.name, s.sub].filter(Boolean).join(" "));
 function pickStation(list, emptyAt){
+  const re = brandRe(brandPref());
+  if (re){                              // ยี่ห้อที่ชอบมาก่อน (แต่ไม่ยอมให้เหลือระยะน้อยกว่า 30 กม. หรือแวะเร็วเกิน 80 กม.)
+    const bl = list.filter(s => isBrand(s, re) && emptyAt - s.along >= FUEL_RES_NEAR && emptyAt - s.along <= 80000);
+    if (bl.length){ const inB = bl.filter(s => emptyAt - s.along <= FUEL_RES_FAR); return (inB.length ? inB : bl).reduce((a, b) => b.along > a.along ? b : a); }
+  }
+  return pickStationCore(list, emptyAt);
+}
+function pickStationCore(list, emptyAt){
   const left = s => emptyAt - s.along, inBand = list.filter(s => left(s) >= FUEL_RES_NEAR && left(s) <= FUEL_RES_FAR);
   if (inBand.length) return inBand.reduce((a, b) => b.along > a.along ? b : a);
   const early = list.filter(s => left(s) > FUEL_RES_FAR); if (early.length) return early.reduce((a, b) => b.along > a.along ? b : a);
@@ -341,7 +356,7 @@ function planFuel(total, startOverride, kp = []){
       continue;
     }
     const nominal = Math.min(alertAt, Math.max(base, segEnd - 1)), emptyAt = base + avail, hardEnd = Math.min(emptyAt, segEnd);
-    const pk = [cur, veh.type, Math.round(total/100), Math.round(base/100), Math.round(avail/100)].join("|");
+    const pk = [cur, veh.type, brandPref(), Math.round(total/100), Math.round(base/100), Math.round(avail/100)].join("|");
     const pick = fuelPicks[pk];                                     // ปั๊ม/สถานีจริงที่ค้นเจอแล้ว (เลือกให้เหลือระยะ 30–50 กม.)
     const st = (pick && pick.along > base + 1 && pick.along <= hardEnd + 1) ? pick : null;
     const at = st ? Math.min(st.along, hardEnd) : nominal;
@@ -407,7 +422,7 @@ async function overpass(q, ms = 20000){
   return null;
 }
 async function findStations(sp, ev, path, from, to){
-  const key = "O2|" + ev + "|" + sp.map(p => p.lat.toFixed(3)+","+p.lng.toFixed(3)).join(";");
+  const key = "O3|" + ev + "|" + brandPref() + "|" + sp.map(p => p.lat.toFixed(3)+","+p.lng.toFixed(3)).join(";");
   if (cache[key]) return cache[key];
   if (failUntil[key] > Date.now()) return null;
   const tag = ev ? "charging_station" : "fuel";
@@ -425,12 +440,15 @@ async function findStations(sp, ev, path, from, to){
     return mine(lat, lng, { name: t.name || t["name:th"] || t.brand || t.operator || (ev ? "สถานีชาร์จ" : "ปั๊มน้ำมัน"),
              sub: [t.brand, t.operator, t.network].filter((v, i, a) => v && a.indexOf(v) === i).join(" · "), cap: t.capacity });
   }).filter(inWin) : [];
-  if (!list.length && gkey && googleAllowed()){       // OpenStreetMap ไม่มีข้อมูล → ลองถาม Google (นับเข้าโควต้า)
+  const bre = brandRe(brandPref());
+  const needG = !list.length || (bre && !list.some(x => isBrand(x, bre)));
+  if (needG && gkey && googleAllowed()){       // OpenStreetMap ไม่มีข้อมูล/ไม่เจอยี่ห้อที่ชอบ → ลองถาม Google (นับเข้าโควต้า)
     try{
       const mid = [sp[0], sp[Math.floor(sp.length / 2)], sp[sp.length - 1]].filter((v, i, a) => a.indexOf(v) === i);
-      const got = (await Promise.all(mid.map(c => gSearch(ev ? "สถานีชาร์จรถยนต์ไฟฟ้า EV charging station" : "ปั๊มน้ำมัน gas station", c, 30000, 0)))).flat(), seen = new Set();
-      list = got.filter(x => x.location && !seen.has(x.googleMapsUri) && seen.add(x.googleMapsUri))
+      const got = (await Promise.all(mid.map(c => gSearch((brandPref() ? brandPref() + " " : "") + (ev ? "สถานีชาร์จรถยนต์ไฟฟ้า EV charging station" : "ปั๊มน้ำมัน gas station"), c, 30000, 0)))).flat(), seen = new Set();
+      const gl = got.filter(x => x.location && !seen.has(x.googleMapsUri) && seen.add(x.googleMapsUri))
         .map(x => mine(x.location.latitude, x.location.longitude, { name: x.displayName?.text || (ev ? "สถานีชาร์จ" : "ปั๊มน้ำมัน"), sub: "Google", uri: x.googleMapsUri })).filter(inWin);
+      list = list.concat(gl);
     }catch(e){}
   }
   if (!els && !list.length){ failUntil[key] = Date.now() + 5 * 60 * 1000; return null; }
@@ -470,10 +488,12 @@ async function renderFuel(day, pts, plan){
     if (list === null) html += `<div class="warn">ค้นหาอัตโนมัติไม่ได้ (เซิร์ฟเวอร์ตอบช้าหรือไม่มีอินเทอร์เน็ต) <button class="b" data-fretry style="padding:2px 8px">🔄 ลองใหม่</button> — <a target="_blank" rel="noopener" href="${gm}">ค้นหาใน Google Maps</a></div>`;
     else if (!list.length) html += `<div class="warn">ไม่พบ${word}ในช่วงนี้ (OpenStreetMap${gkey ? "/Google" : " — ใส่ Google key ใน ⚙️ จะค้นได้ครบขึ้น"}) — <a target="_blank" rel="noopener" href="${gm}">ลองค้นใน Google Maps</a></div>`;
     else {
+      const bp = brandPref(), bre = brandRe(bp);
+      if (bre && list.length && !list.some(x => isBrand(x, bre))) html += `<div class="meta">ℹ️ ไม่พบ ${esc(bp)} ในช่วงที่ปลอดภัย จึงแนะนำยี่ห้ออื่นแทน</div>`;
       const k0 = evKey(e, path).key; if (list[0]){ evStations[k0] = list[0].name; document.querySelectorAll("[data-evstn]").forEach(el => { if (el.dataset.evstn === k0) el.textContent = "เช่น " + list[0].name + " · "; }); }
       list.forEach(s => {
       stnList.push(s);
-      html += `<div class="st">${ico} <b>${esc(s.name)}</b>${s.sub ? ` <span class="meta">(${esc(s.sub)})</span>` : ""}<br>
+      html += `<div class="st">${ico} ${isBrand(s, brandRe(brandPref())) ? `<span class="pill" style="background:var(--pri);color:var(--onpri)">⭐ ${esc(brandPref())}</span> ` : ""}<b>${esc(s.name)}</b>${s.sub ? ` <span class="meta">(${esc(s.sub)})</span>` : ""}<br>
         <span class="meta">กม.ที่ ${(s.along/1000).toFixed(0)} ของเส้นทาง · ห่างถนน ~${(s.off/1000).toFixed(1)} กม.${s.cap ? " · " + esc(s.cap) + " หัวชาร์จ" : ""} ·
         เหลือพลังงานเมื่อถึง ~${Math.max(0, Math.round((e.emptyAt - s.along)/1000))} กม.</span><br>
         <a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}">นำทาง</a> ·
@@ -820,6 +840,8 @@ async function draw(day, picks, pts, seq, plan){
       <label>ระยะวิ่งสูงสุดต่อ${isEV ? "การชาร์จเต็ม" : "น้ำมัน 1 ถังเต็ม"} (กม.)<input class="f" type="number" inputmode="numeric" min="1" data-v="range" value="${veh.range}" placeholder="${VHINT[veh.type].range}"></label>
       <label>${isEV ? "แบตเตอรี่" : "น้ำมัน"}ตอนออกเดินทาง วันแรก (%)<input class="f" type="number" inputmode="numeric" min="1" max="100" data-v="level" value="${veh.level}" placeholder="ไม่กรอก = เต็ม 100"></label>
       <label>เริ่มแนะนำ${isEV ? "สถานีชาร์จ" : "ปั๊ม"}เมื่อเหลือระยะวิ่ง (กม.)<input class="f" type="number" inputmode="numeric" min="0" data-v="warn" value="${veh.warn}" placeholder="${VHINT[veh.type].warn}"></label>
+      <label>${isEV ? "เครือข่ายสถานีชาร์จ" : "ยี่ห้อปั๊ม"}ที่อยากให้แนะนำก่อน<input class="f" data-v="brand" list="brandlist" value="${esc(brandPref())}" placeholder="${isEV ? "เช่น EA, PEA VOLTA (เว้นว่าง = ไม่เลือก)" : "เช่น PTT (เว้นว่าง = ไม่เลือก)"}">
+        <datalist id="brandlist">${(isEV ? ["EA Anywhere", "PEA VOLTA", "MEA", "PTT", "Elexa", "Shell Recharge"] : ["PTT", "Bangchak", "Shell", "Esso", "Caltex", "PT"]).map(x => `<option value="${x}">`).join("")}</datalist></label>
       <label>เวลา${isEV ? "ชาร์จ" : "เติมน้ำมัน"}ต่อครั้ง (นาที)<input class="f" type="number" inputmode="numeric" min="0" data-v="rest" value="${veh.rest}" placeholder="${VHINT[veh.type].rest}"></label>
     </div>
     ${cur > 0 ? `<label class="meta" style="display:block;margin-top:8px">ต้นวันนี้ (${esc(dayName(day, cur))})<select class="f" id="dayFill" style="margin-top:2px">
@@ -903,6 +925,7 @@ async function draw(day, picks, pts, seq, plan){
     const k = el.dataset.v;
     if (k === "type"){ veh.type = el.value; recMem = {}; }
     else if (k === "name") veh.name = el.value;
+    else if (k === "brand") veh.brand = el.value.trim();
     else veh[k] = el.value === "" ? "" : Math.max(0, +el.value || 0);
     ls.set("trip.veh.v1", veh); update();
   });
@@ -1593,7 +1616,9 @@ function cleanStays(o){ const out = {}; for (const k in (o || {})) if (/^\d+_\d+
 function cleanDeps(o){ const out = {}; for (const k in (o || {})) if (/^\d+$/.test(k) && /^\d{2}:\d{2}$/.test(o[k])) out[k] = o[k]; return out; }
 function cleanVeh(v){
   if (!v) return null; const n = x => numOrNull(x) === null ? "" : Math.max(0, +x);
-  return { type: v.type === "ev" ? "ev" : "fuel", name: str(v.name, 60), range: n(v.range), level: n(v.level), warn: n(v.warn), rest: n(v.rest) };
+  const o = { type: v.type === "ev" ? "ev" : "fuel", name: str(v.name, 60), range: n(v.range), level: n(v.level), warn: n(v.warn), rest: n(v.rest) };
+  if (typeof v.brand === "string") o.brand = str(v.brand, 30);
+  return o;
 }
 const planObj = withVeh => ({ app:"family-trip-planner", v:1, trip, sel, stays, departs, veh: withVeh ? veh : undefined });
 function applyPlan(p, silent){
