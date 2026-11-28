@@ -4,9 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Family Trip Planner</title>
+<script>try{var F=JSON.parse(localStorage.getItem("trip.font.v1"));if(F==="kanit"||F==="prompt"){document.documentElement.dataset.font=F;var l=document.createElement("link");l.rel="stylesheet";l.href="https://fonts.googleapis.com/css2?family="+(F==="kanit"?"Kanit":"Prompt")+":wght@300;400;500;600;700&display=swap";document.head.appendChild(l)}}catch(e){}</script>
 <script>try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem("trip.theme.v1"))||"light"}catch(e){document.documentElement.dataset.theme="light"}</script>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
+:root[data-font=kanit]{--font:"Kanit"}:root[data-font=prompt]{--font:"Prompt"}
+button,input,select{font-family:inherit}
 :root{--bg:#f6f4ef;--card:#fff;--ink:#222;--mute:#6b6b6b;--line:#e4e0d6;--pri:#0f766e;--pri2:#ccfbf1;--warn:#b45309;--red:#dc2626;--green:#16a34a}
 :root{color-scheme:light}
 :root[data-theme=dark]{--bg:#14181a;--card:#1d2326;--ink:#eee;--mute:#9aa4a8;--line:#303a3e;--pri:#2dd4bf;--pri2:#0f3b38;--warn:#fbbf24;color-scheme:dark}
@@ -14,7 +17,7 @@
 :root[data-theme=dark] .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.95) contrast(.9)}
 @media (prefers-color-scheme:dark){:root[data-theme=auto] .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.95) contrast(.9)}}
 *{box-sizing:border-box}
-body{margin:0;font-family:system-ui,-apple-system,"Sarabun","Noto Sans Thai",sans-serif;background:var(--bg);color:var(--ink);line-height:1.5}
+body{margin:0;font-family:var(--font,system-ui),system-ui,-apple-system,"Sarabun","Noto Sans Thai",sans-serif;background:var(--bg);color:var(--ink);line-height:1.5}
 header{padding:14px 16px 6px}
 h1{margin:0;font-size:20px}
 .sub{color:var(--mute);font-size:13px}
@@ -175,7 +178,7 @@ body.nopanel #map{height:calc(100vh - 170px)!important;min-height:380px;position
    ======================================================================== */
 const DEFAULT_TRIP = { title: "", days: [] };
 
-const APP_VER = "2026-11-28-z";
+const APP_VER = "2026-11-29-a";
 const OSRM = "https://router.project-osrm.org";
 const LS = { trip: "trip.data.v1", sel: "trip.sel.v1", cache: "trip.cache.v1" };
 const $ = s => document.querySelector(s);
@@ -2278,6 +2281,12 @@ function openSettings(section){
       <option value="light">☀️ สว่าง (สีขาว)</option>
       <option value="dark">🌙 มืด</option>
       <option value="auto">🖥 ตามการตั้งค่าของเครื่อง</option></select>
+    <div class="cat">🔤 ฟอนต์</div>
+    <select class="f" id="fontsel" style="margin-top:6px">
+      <option value="default">ฟอนต์มาตรฐาน (Sarabun)</option>
+      <option value="kanit">Kanit — ตัวหนา คม ทันสมัย</option>
+      <option value="prompt">Prompt — กลม อ่านง่าย</option></select>
+    <div class="meta" style="margin-top:4px">ต้องต่ออินเทอร์เน็ตเพื่อโหลดฟอนต์ (จากเมนูเลือกแล้วจำไว้ในเครื่องนี้)</div>
     <div class="cat">🗺️ แผนที่</div>
     <select class="f" id="mapsel" style="margin-top:6px">
       <option value="osm">แผนที่ปกติ (ฟรี ไม่ต้องใช้ key)</option>
@@ -2294,6 +2303,8 @@ function openSettings(section){
   $("#shLink").onclick = shareLink; $("#shFile").onclick = exportFile; $("#shImp").onclick = importFile;
   renderSync();
   $("#thsel").value = theme; $("#thsel").onchange = e => setTheme(e.target.value);
+  $("#fontsel").value = ls.get("trip.font.v1", "default");
+  $("#fontsel").onchange = e => setFont(e.target.value);
   $("#mapsel").value = mapPref;
   $("#mapsel").onchange = e => {
     mapPref = e.target.value; ls.set("trip.map.v1", mapPref); mapForceOsm = false; mapNote = "";
@@ -2474,6 +2485,18 @@ function drawMapBody(day, picks, seq){
   MAP.fit(all);
 }
 
+function setFont(f){
+  if (f !== "kanit" && f !== "prompt") f = "default";
+  ls.set("trip.font.v1", f);
+  if (f === "default") delete document.documentElement.dataset.font;
+  else {
+    document.documentElement.dataset.font = f;
+    if (!document.getElementById("fontlink")){
+      const l = document.createElement("link"); l.id = "fontlink"; l.rel = "stylesheet";
+      l.href = "https://fonts.googleapis.com/css2?family=" + (f === "kanit" ? "Kanit" : "Prompt") + ":wght@300;400;500;600;700&display=swap"; document.head.appendChild(l);
+    } else document.getElementById("fontlink").href = "https://fonts.googleapis.com/css2?family=" + (f === "kanit" ? "Kanit" : "Prompt") + ":wght@300;400;500;600;700&display=swap";
+  }
+}
 let theme = ls.get("trip.theme.v1", "light");
 const THEMES = { light:"☀️ สว่าง", dark:"🌙 มืด", auto:"🖥 อัตโนมัติ" };
 function setTheme(t){
