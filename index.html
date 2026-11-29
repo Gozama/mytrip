@@ -184,7 +184,7 @@ body.nopanel #map{height:calc(100vh - 170px)!important;min-height:380px;position
    ======================================================================== */
 const DEFAULT_TRIP = { title: "", days: [] };
 
-const APP_VER = "2026-11-29-d";
+const APP_VER = "2026-11-29-e";
 const OSRM = "https://router.project-osrm.org";
 const LS = { trip: "trip.data.v1", sel: "trip.sel.v1", cache: "trip.cache.v1" };
 const $ = s => document.querySelector(s);
@@ -1298,7 +1298,7 @@ function openPicker(title, cb){
   const m = $("#modal"); m.hidden = false;
   m.innerHTML = `<div class="mbox"><h2>${esc(title)}</h2>
     <input id="pq" class="f" placeholder="พิมพ์ชื่อสถานที่ หรือวางลิงก์/พิกัดจาก Google Maps" autocomplete="off">
-    <div class="row"><button class="b p" id="pgo">🔍 ค้นหา</button><button class="b" id="pmap">📍 ปักหมุดบนแผนที่</button><button class="b" id="px">ปิด</button></div>
+    <div class="row"><button class="b p" id="pgo">🔍 ค้นหา</button><button class="b" id="pnow">🎯 ตำแหน่งปัจจุบันของฉัน</button><button class="b" id="pmap">📍 ปักหมุดบนแผนที่</button><button class="b" id="px">ปิด</button></div>
     <div class="meta" style="margin-top:6px">เคล็ดลับ: คัดลอกพิกัดจาก Google Maps เช่น 18.7873, 99.0066 มาวางได้เลย</div>
     <div id="pres"></div></div>`;
   const q = $("#pq"); q.focus();
@@ -1313,6 +1313,21 @@ function openPicker(title, cb){
   };
   $("#pgo").onclick = go; q.onkeydown = e => { if (e.key === "Enter") go(); };
   $("#px").onclick = closeModal;
+  $("#pnow").onclick = async () => {
+    const b = $("#pnow"), res = $("#pres");
+    if (!navigator.geolocation || location.protocol === "file:"){ res.innerHTML = `<div class="warn">ใช้ตำแหน่งปัจจุบันได้เมื่อเปิดเว็บผ่าน https (เช่น GitHub Pages) บนเบราว์เซอร์ที่รองรับ</div>`; return; }
+    b.disabled = true; res.innerHTML = `<div class="meta">กำลังหาตำแหน่งของคุณ… (กดอนุญาตตำแหน่งถ้าเบราว์เซอร์ถาม)</div>`;
+    try{
+      const pos = (myPos && Date.now() - myPos.t < 60000) ? myPos : await new Promise((ok, no) => navigator.geolocation.getCurrentPosition(
+        p => ok({ lat: p.coords.latitude, lng: p.coords.longitude }), no, { enableHighAccuracy: true, timeout: 20000, maximumAge: 15000 }));
+      let nm = "ตำแหน่งปัจจุบัน";
+      try{ const g = await geoName(pos.lat, pos.lng); if (g && (g.d || g.p)) nm += " (" + [g.d, g.p].filter(Boolean).join(" ") + ")"; }catch(e){}
+      closeModal(); cb({ name: nm, lat: +pos.lat.toFixed(6), lng: +pos.lng.toFixed(6) });
+    }catch(e){
+      b.disabled = false;
+      res.innerHTML = `<div class="warn">${e && e.code === 1 ? "ไม่ได้รับอนุญาตให้ใช้ตำแหน่ง — เปิดสิทธิ์ตำแหน่งให้เว็บนี้ในการตั้งค่าเบราว์เซอร์" : "หาตำแหน่งไม่ได้ ลองออกที่โล่งหรือเปิด GPS แล้วกดอีกครั้ง"}</div>`;
+    }
+  };
   $("#pmap").onclick = () => {
     closeModal(); pickMode = cb;
     const t = $("#toast"); t.hidden = false;
