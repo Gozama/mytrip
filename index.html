@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Family Trip Planner</title>
-<script>try{var F=JSON.parse(localStorage.getItem("trip.font.v1"));if(F==="kanit"||F==="prompt"){document.documentElement.dataset.font=F;var l=document.createElement("link");l.rel="stylesheet";l.href="https://fonts.googleapis.com/css2?family="+(F==="kanit"?"Kanit":"Prompt")+":wght@300;400;500;600;700&display=swap";document.head.appendChild(l)}}catch(e){}</script>
+<script>try{var F=JSON.parse(localStorage.getItem("trip.font.v1"));if(F!=="kanit"&&F!=="prompt")F="sarabun";document.documentElement.dataset.font=F;var l=document.createElement("link");l.id="fontlink";l.rel="stylesheet";l.href="https://fonts.googleapis.com/css2?family="+({kanit:"Kanit",prompt:"Prompt",sarabun:"Sarabun"})[F]+":wght@300;400;500;600;700&display=swap";document.head.appendChild(l)}catch(e){}</script>
 <script>try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem("trip.theme.v1"))||"light"}catch(e){document.documentElement.dataset.theme="light"}</script>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
-:root[data-font=kanit]{--font:"Kanit"}:root[data-font=prompt]{--font:"Prompt"}
+:root[data-font=sarabun]{--font:"Sarabun"}:root[data-font=kanit]{--font:"Kanit"}:root[data-font=prompt]{--font:"Prompt"}
 button,input,select{font-family:inherit}
 :root{--bg:#f6f4ef;--card:#fff;--ink:#222;--mute:#6b6b6b;--line:#e4e0d6;--pri:#0f766e;--pri2:#ccfbf1;--warn:#b45309;--red:#dc2626;--green:#16a34a}
 :root{color-scheme:light}
@@ -184,7 +184,7 @@ body.nopanel #map{height:calc(100vh - 170px)!important;min-height:380px;position
    ======================================================================== */
 const DEFAULT_TRIP = { title: "", days: [] };
 
-const APP_VER = "2026-11-29-e";
+const APP_VER = "2026-12-01-f";
 const OSRM = "https://router.project-osrm.org";
 const LS = { trip: "trip.data.v1", sel: "trip.sel.v1", cache: "trip.cache.v1" };
 const $ = s => document.querySelector(s);
@@ -1934,7 +1934,7 @@ async function syncTick(){
     if (isGuest() && !gkey && cfgNow().gid && !unlockAsked && !(ctl.enc && (!tkey || tkey.s !== ctl.enc.s))){
       unlockAsked = true; autoUnlockGoogle().then(ok => { if (!ok && cfgNow().via !== "trip") openUnlock(); });
     }
-    maybeSwitchMap();
+    maybeSwitchMap(); applyGroupFont();
     if (ctl.enc && (!tkey || tkey.s !== ctl.enc.s)){
       if (tkey && tkey.s !== ctl.enc.s) tkey = null;           // เจ้าของเปลี่ยนรหัสผ่าน
       tkeyNeeded = true; if (!tkAsked){ tkAsked = true; promptUnlock(); }
@@ -2128,7 +2128,7 @@ let ctl = null, unlockAsked = false, gsrc = ls.get("trip.gsrc.v1", gkey ? "own" 
 const countedPhotos = new Set();
 function cfgNow(){
   const c = (sync && ctl && ctl.cfg) ? ctl.cfg : localCfg;
-  const lim = Number(c.limit); return { on: c.on !== false, limit: Number.isFinite(lim) ? lim : 800, gid: (sync && ctl && ctl.cfg && ctl.cfg.gid) || null, map: (sync && ctl && ctl.cfg && ctl.cfg.map) || null, via: (sync && ctl && ctl.cfg && ctl.cfg.via) || null };
+  const lim = Number(c.limit); return { on: c.on !== false, limit: Number.isFinite(lim) ? lim : 800, gid: (sync && ctl && ctl.cfg && ctl.cfg.gid) || null, map: (sync && ctl && ctl.cfg && ctl.cfg.map) || null, via: (sync && ctl && ctl.cfg && ctl.cfg.via) || null, font: (sync && ctl && ctl.cfg && ctl.cfg.font) || null };
 }
 function useNow(){
   const { ym, d } = ymd(), u = (sync ? (ctl && ctl.use && ctl.use[ym]) : localUse[ym]) || {};
@@ -2207,7 +2207,7 @@ async function decKey(o, pw){
 async function saveCfg(patch){
   const next = Object.assign({}, cfgNow(), patch);
   if (sync){
-    const body = { on: next.on, limit: next.limit }; if ("gid" in patch) body.gid = patch.gid; if ("via" in patch) body.via = patch.via; if ("map" in patch) body.map = patch.map;
+    const body = { on: next.on, limit: next.limit }; if ("gid" in patch) body.gid = patch.gid; if ("via" in patch) body.via = patch.via; if ("map" in patch) body.map = patch.map; if ("font" in patch) body.font = patch.font;
     const r = await fetch(`${sync.db}/trips/${sync.id}/ctl/cfg.json`, { method:"PATCH", body: JSON.stringify(body) });
     if (!r.ok) throw new Error(r.status);
     ctl = ctl || {}; ctl.cfg = Object.assign({}, ctl.cfg, body);
@@ -2427,10 +2427,11 @@ function openSettings(section){
       <option value="auto">🖥 ตามการตั้งค่าของเครื่อง</option></select>
     <div class="cat">🔤 ฟอนต์</div>
     <select class="f" id="fontsel" style="margin-top:6px">
-      <option value="default">ฟอนต์มาตรฐาน (Sarabun)</option>
+      <option value="sarabun">Sarabun — มาตรฐาน อ่านง่าย</option>
       <option value="kanit">Kanit — ตัวหนา คม ทันสมัย</option>
       <option value="prompt">Prompt — กลม อ่านง่าย</option></select>
-    <div class="meta" style="margin-top:4px">ต้องต่ออินเทอร์เน็ตเพื่อโหลดฟอนต์ (จากเมนูเลือกแล้วจำไว้ในเครื่องนี้)</div>
+    ${sync ? `<label class="meta" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="fontgrp" ${cfgNow().font ? "checked" : ""}> ใช้ฟอนต์นี้กับทั้งกลุ่ม (ผู้เปิดลิงก์เชิญเห็นเหมือนกัน)</label>` : ""}
+    <div class="meta" style="margin-top:4px">ต้องต่ออินเทอร์เน็ตเพื่อโหลดฟอนต์ ถ้าไม่ติ๊กใช้กับทั้งกลุ่ม จะเปลี่ยนเฉพาะเครื่องนี้</div>
     <div class="cat">🗺️ แผนที่</div>
     <select class="f" id="mapsel" style="margin-top:6px">
       <option value="osm">แผนที่ปกติ (ฟรี ไม่ต้องใช้ key)</option>
@@ -2447,8 +2448,16 @@ function openSettings(section){
   $("#shLink").onclick = shareLink; $("#shFile").onclick = exportFile; $("#shImp").onclick = importFile;
   renderSync();
   $("#thsel").value = theme; $("#thsel").onchange = e => setTheme(e.target.value);
-  $("#fontsel").value = ls.get("trip.font.v1", "default");
-  $("#fontsel").onchange = e => setFont(e.target.value);
+  $("#fontsel").value = effFont();
+  $("#fontsel").onchange = async e => {
+    const f = e.target.value;
+    if ($("#fontgrp") && $("#fontgrp").checked){ try{ await saveCfg({ font: f }); }catch(x){ alert("บันทึกให้กลุ่มไม่สำเร็จ"); } applyGroupFont(); }
+    else setFont(f);
+  };
+  if ($("#fontgrp")) $("#fontgrp").onchange = async e => {
+    try{ await saveCfg({ font: e.target.checked ? $("#fontsel").value : null }); }catch(x){ alert("บันทึกให้กลุ่มไม่สำเร็จ"); e.target.checked = !e.target.checked; }
+    applyGroupFont();
+  };
   $("#mapsel").value = mapPref;
   $("#mapsel").onchange = e => {
     mapPref = e.target.value; ls.set("trip.map.v1", mapPref); mapForceOsm = false; mapNote = "";
@@ -2630,18 +2639,19 @@ function drawMapBody(day, picks, seq){
   drawPeople();
 }
 
-function setFont(f){
-  if (f !== "kanit" && f !== "prompt") f = "default";
-  ls.set("trip.font.v1", f);
-  if (f === "default") delete document.documentElement.dataset.font;
-  else {
-    document.documentElement.dataset.font = f;
-    if (!document.getElementById("fontlink")){
-      const l = document.createElement("link"); l.id = "fontlink"; l.rel = "stylesheet";
-      l.href = "https://fonts.googleapis.com/css2?family=" + (f === "kanit" ? "Kanit" : "Prompt") + ":wght@300;400;500;600;700&display=swap"; document.head.appendChild(l);
-    } else document.getElementById("fontlink").href = "https://fonts.googleapis.com/css2?family=" + (f === "kanit" ? "Kanit" : "Prompt") + ":wght@300;400;500;600;700&display=swap";
-  }
+const FONTS = { sarabun:"Sarabun", kanit:"Kanit", prompt:"Prompt" };
+const localFont = () => { const f = ls.get("trip.font.v1", "sarabun"); return FONTS[f] ? f : "sarabun"; };
+const effFont = () => { const g = sync && cfgNow().font; return FONTS[g] ? g : localFont(); };
+function paintFont(f){
+  if (!FONTS[f]) f = "sarabun";
+  document.documentElement.dataset.font = f;
+  const url = "https://fonts.googleapis.com/css2?family=" + FONTS[f] + ":wght@300;400;500;600;700&display=swap";
+  let l = document.getElementById("fontlink");
+  if (!l){ l = document.createElement("link"); l.id = "fontlink"; l.rel = "stylesheet"; document.head.appendChild(l); }
+  if (l.href !== url) l.href = url;
 }
+function setFont(f){ if (!FONTS[f]) f = "sarabun"; ls.set("trip.font.v1", f); paintFont(effFont()); }
+function applyGroupFont(){ paintFont(effFont()); const e = $("#fontsel"); if (e) e.value = effFont(); }
 let theme = ls.get("trip.theme.v1", "light");
 const THEMES = { light:"☀️ สว่าง", dark:"🌙 มืด", auto:"🖥 อัตโนมัติ" };
 function setTheme(t){
