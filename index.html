@@ -184,7 +184,7 @@ body.nopanel #map{height:calc(100vh - 170px)!important;min-height:380px;position
    ======================================================================== */
 const DEFAULT_TRIP = { title: "", days: [] };
 
-const APP_VER = "2026-12-01-f";
+const APP_VER = "2026-12-01-g";
 const OSRM = "https://router.project-osrm.org";
 const LS = { trip: "trip.data.v1", sel: "trip.sel.v1", cache: "trip.cache.v1" };
 const $ = s => document.querySelector(s);
@@ -943,11 +943,14 @@ async function draw(day, picks, pts, seq, plan){
     <div class="seg" style="width:100%;margin-bottom:6px"><button style="flex:1" data-rm="rec" class="${recMode === "rec" ? "on" : ""}">⭐ แนะนำ</button><button style="flex:1" data-rm="all" class="${recMode === "all" ? "on" : ""}">🗺️ แสดงทั้งหมด</button></div>
     <div class="meta" id="recHint" style="margin-bottom:8px">${recHintText()}</div>
     <label class="meta" id="recScopeBox" style="display:${recMode === "all" ? "none" : "block"}">ค้นหาบริเวณ<select class="f" id="recScope" style="margin-top:2px">
-        <option value="route">ตลอดเส้นทางจุดหมายหลัก (ห่างไม่เกิน 10 กม.)</option>
+        <option value="route">ตลอดเส้นทางจุดหมายหลัก</option>
         <option value="dest">ใกล้ปลายทางสุดท้าย</option>
         <option value="start">ใกล้จุดเริ่มต้น</option>
         ${day.lodging ? `<option value="lodge">ใกล้ที่พัก</option>` : ""}
         ${vias.map((v, j) => `<option value="via${j}">ใกล้ ${esc(v.name)}</option>`).join("")}</select></label>
+    <div class="meta" id="recRadBox" style="display:${recMode === "all" ? "none" : "flex"};align-items:center;gap:8px;margin-top:6px">รัศมีค้นหา
+      <button class="b" id="radMinus" aria-label="ลดรัศมี" style="padding:2px 12px">−</button><b id="radVal" style="min-width:56px;text-align:center">${recRad} กม.</b><button class="b" id="radPlus" aria-label="เพิ่มรัศมี" style="padding:2px 12px">＋</button>
+      <span style="font-size:12px">(ห่างจากเส้นทาง/จุดที่เลือก)</span></div>
     <div id="recBox" style="margin-top:10px"></div>
     <div class="meta" style="margin-top:10px"><span id="gline">${googleLine()}</span>
       ${guest ? "" : `· <a href="#" id="recSet">ตั้งค่า</a>`}</div>
@@ -1031,10 +1034,16 @@ async function draw(day, picks, pts, seq, plan){
   document.querySelectorAll("[data-vmv]").forEach(b => b.onclick = () => { const [j, d] = b.dataset.vmv.split(":").map(Number); moveVia(j, d); });
   document.querySelectorAll("[data-vdel]").forEach(b => b.onclick = () => { if (confirm("ลบจุดหมายหลักนี้?")) dropVia(+b.dataset.vdel); });
   $("#recScope").onchange = e => { recScope = e.target.value; if (recStarted) runRec(recCat); showRec(); };
+  const stepRad = d => () => {
+    const i = Math.max(0, Math.min(RAD_STEPS.length - 1, RAD_STEPS.indexOf(recRad) + d)); if (RAD_STEPS[i] === recRad) return;
+    recRad = RAD_STEPS[i]; ls.set("trip.recrad.v1", recRad); $("#radVal").textContent = recRad + " กม."; $("#recHint").textContent = recHintText();
+    if (recStarted) runRec(recCat); showRec();
+  };
+  $("#radMinus").onclick = stepRad(-1); $("#radPlus").onclick = stepRad(1);
   document.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => {
     recMode = b.dataset.rm; ls.set("trip.recmode.v1", recMode);
     document.querySelectorAll("[data-rm]").forEach(x => x.classList.toggle("on", x.dataset.rm === recMode));
-    $("#recScopeBox").style.display = recMode === "all" ? "none" : "block"; $("#recHint").textContent = recHintText();
+    $("#recScopeBox").style.display = recMode === "all" ? "none" : "block"; $("#recRadBox").style.display = recMode === "all" ? "none" : "flex"; $("#recHint").textContent = recHintText();
     if (recStarted) runRec(recCat); showRec();
   });
   if ($("#dayFill")) $("#dayFill").onchange = e => { day.fill = e.target.value; saveTrip(); update(); };
@@ -1345,6 +1354,9 @@ function onMapClick(e){
 
 /* ---------- แนะนำสถานที่ (อาหาร / คาเฟ่ / ท่องเที่ยว / ที่พัก / ปั๊ม) ---------- */
 const GKEY = "trip.gkey.v1";
+const RAD_STEPS = [3, 5, 10, 15, 20, 30];
+let recRad = (() => { const v = +ls.get("trip.recrad.v1", 10); return RAD_STEPS.includes(v) ? v : 10; })();
+const RADM = () => recRad * 1000;
 let gkey = ls.get(GKEY, ""), recMem = {}, recScope = "route", recCat = "food", recStarted = false, curPts = null, recMode = ls.get("trip.recmode.v1", "rec");
 const REC_PAGE = 5;
 const effScope = k => (recMode === "all" && k !== "pump") ? "all" : recScope;      // หมวดปั๊ม/ที่ชาร์จใช้ตามเส้นทางเสมอ
@@ -1382,23 +1394,23 @@ function project(path, lat, lng){
 }
 function recCenters(scope, path, day, google){
   const total = path[path.length-1].cum;
-  if (/^via\d+$/.test(scope)){ const v = (day.vias || [])[+scope.slice(3)]; if (v) return { pts:[v], r:10000 }; }
-  if (scope === "lodge" && day.lodging) return { pts:[day.lodging], r:10000 };
-  if (scope === "dest") return { pts:[day.end], r:10000 };
-  if (scope === "start") return { pts:[day.start], r:10000 };
+  if (/^via\d+$/.test(scope)){ const v = (day.vias || [])[+scope.slice(3)]; if (v) return { pts:[v], r:RADM() }; }
+  if (scope === "lodge" && day.lodging) return { pts:[day.lodging], r:RADM() };
+  if (scope === "dest") return { pts:[day.end], r:RADM() };
+  if (scope === "start") return { pts:[day.start], r:RADM() };
   if (google){      // วงกลมค้นหาเรียงตามเส้นทางทุก ~35 กม. (สูงสุด 8 วง) แล้วกรองให้เหลือที่ห่างเส้นทางไม่เกิน 10 กม.
     const n = Math.min(8, Math.max(1, Math.ceil(total/35000))), c = [];
     for (let j = 0; j < n; j++) c.push(pointAt(path, total*(j+.5)/n));
-    return { pts:c, r: Math.min(50000, total/n/2 + 10000) };
+    return { pts:c, r: Math.min(50000, total/n/2 + RADM()) };
   }
-  return { pts: samplePath(path, 0, total), r:10000 };     // OpenStreetMap: ระยะ 10 กม. รอบเส้นทางทั้งเส้น
+  return { pts: samplePath(path, 0, total), r:RADM() };     // OpenStreetMap: ระยะ 10 กม. รอบเส้นทางทั้งเส้น
 }
 // เรียงตามคะแนนรีวิวมาก→น้อย (ถ้าเท่ากันดูจำนวนรีวิว) · แนะนำ = ห่างเส้นทางไม่เกิน 10 กม. · หมวดปั๊มเรียงตามความใกล้เส้นทาง
 function finalize(items, scope, k, ctx){
   let list = items;
   if (k !== "pump"){
-    if (scope === "route") list = list.filter(i => i.off <= 10000);
-    else if (scope !== "all" && ctx && ctx.pts && ctx.pts.length === 1) list = list.filter(i => hav(i, ctx.pts[0]) <= (ctx.r || 10000));
+    if (scope === "route") list = list.filter(i => i.off <= RADM());
+    else if (scope !== "all" && ctx && ctx.pts && ctx.pts.length === 1) list = list.filter(i => hav(i, ctx.pts[0]) <= (ctx.r || RADM()));
     if (list.some(i => i.rating)){ const good = list.filter(i => i.n >= 10); if (good.length >= REC_PAGE) list = good; }   // ตัดที่มีรีวิวน้อยเกินไป ถ้าเหลือพอ
   }
   list = list.slice().sort((a, b) => k === "pump" ? a.off - b.off
@@ -1538,13 +1550,13 @@ async function osmPhoto(p){
   }
   return "";
 }
-const recKey = k => cur + "|" + effScope(k);
+const recKey = k => cur + "|" + effScope(k) + "|" + recRad;
 // จำผลแนะนำสถานที่ไว้ในเครื่อง (12 ชั่วโมง) แม้รีโหลดหน้า/สลับวัน/แก้จุดแวะ เพื่อไม่ต้องค้นซ้ำ (ประหยัดโควตา Google ด้วย)
 const RECSTORE = "trip.recstore.v1", REC_TTL = 12 * 3600 * 1000;
 let recStore = ls.get(RECSTORE, {});
 function recSig(d, scope){
   const day = trip.days[d], f = q => q.lat.toFixed(3) + "," + q.lng.toFixed(3);
-  return [f(day.start), ...(day.vias || []).map(f), f(day.end), day.lodging ? f(day.lodging) : "", scope, gkey ? "g" : "o", veh.type].join("|");
+  return [f(day.start), ...(day.vias || []).map(f), f(day.end), day.lodging ? f(day.lodging) : "", scope, recRad, gkey ? "g" : "o", veh.type].join("|");
 }
 function saveRecStore(){
   const now = Date.now();
@@ -1588,7 +1600,7 @@ async function runRec(k, force){
 }
 const recHintText = () => recMode === "all"
   ? "แสดงทั้งหมด: สถานที่หลัก ๆ ของแต่ละจังหวัดที่ขับผ่าน เรียงตามคะแนนมาก→น้อย (หมวดปั๊ม/ที่ชาร์จแสดงตามเส้นทางเสมอ)"
-  : "แนะนำ: สถานที่ที่อยู่บนเส้นทางจุดหมายหลัก หรือห่างจากเส้นทางไม่เกิน 10 กม. เรียงตามคะแนนมาก→น้อย";
+  : `แนะนำ: สถานที่ที่อยู่บนเส้นทางจุดหมายหลัก หรือห่างจากเส้นทางไม่เกิน ${recRad} กม. เรียงตามคะแนนมาก→น้อย`;
 function showRec(){
   const box = $("#recBox"); if (!box) return;
   const day = trip.days[cur]; if (!day) return;
@@ -1610,9 +1622,9 @@ function showRec(){
     if (effScope(recCat) !== "all" || provList.length < 2) slot.provSel = null;
     if (slot.provSel && !provMap.has(slot.provSel)) slot.provSel = null;
     if (effScope(recCat) === "all" && provList.length >= 2)
-      html += `<div class="meta" style="margin-top:8px">📍 จังหวัดที่ขับผ่าน (กดเพื่อดูเฉพาะจังหวัด)</div><div class="chips" style="margin-top:4px">`
-        + `<button class="chip ${slot.provSel ? "" : "on"}" data-prov="">ทั้งหมด (${slot.items.length})</button>`
-        + provList.map(o => `<button class="chip ${slot.provSel === o.name ? "on" : ""}" data-prov="${esc(o.name)}">จ.${esc(o.name)} (${o.n})</button>`).join("") + `</div>`;
+      html += `<label class="meta" style="display:block;margin-top:8px">📍 จังหวัดที่ขับผ่าน<select class="f" id="provSel" style="margin-top:2px">`
+        + `<option value="">ทั้งหมด (${slot.items.length} ที่)</option>`
+        + provList.map(o => `<option value="${esc(o.name)}" ${slot.provSel === o.name ? "selected" : ""}>จ.${esc(o.name)} (${o.n})</option>`).join("") + `</select></label>`;
     else if (effScope(recCat) === "all" && provList.length) html += `<div class="meta" style="margin-top:8px">📍 จังหวัดที่ขับผ่าน: จ.${esc(provList[0].name)}</div>`;
     const view = slot.provSel ? slot.items.filter(x => x.prov === slot.provSel) : slot.items;
     const pages = Math.max(1, Math.ceil(view.length / REC_PAGE));
@@ -1649,7 +1661,7 @@ function showRec(){
   }
   box.innerHTML = html;
   box.querySelectorAll("[data-cat]").forEach(b => b.onclick = () => { recCat = b.dataset.cat; recStarted = true; runRec(recCat); showRec(); });
-  box.querySelectorAll("[data-prov]").forEach(b => b.onclick = () => { slot.provSel = b.dataset.prov || null; slot.page = 0; showRec(); });
+  if ($("#provSel")) $("#provSel").onchange = e => { slot.provSel = e.target.value || null; slot.page = 0; showRec(); };
   const goPage = d => () => { slot.page = (slot.page || 0) + d; showRec(); box.scrollIntoView({ block:"nearest" }); };
   if ($("#recPrev")) $("#recPrev").onclick = goPage(-1);
   if ($("#recNext")) $("#recNext").onclick = goPage(1);
