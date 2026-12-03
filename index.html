@@ -185,7 +185,7 @@ body.nopanel #map{height:calc(100vh - 170px)!important;min-height:380px;position
    ======================================================================== */
 const DEFAULT_TRIP = { title: "", days: [] };
 
-const APP_VER = "2026-12-03-i";
+const APP_VER = "2026-12-03-j";
 const OSRM = "https://router.project-osrm.org";
 const LS = { trip: "trip.data.v1", sel: "trip.sel.v1", cache: "trip.cache.v1" };
 const $ = s => document.querySelector(s);
@@ -1807,15 +1807,15 @@ async function shareLink(){
     alert("ลิงก์แชร์ใช้ได้เมื่อเปิดเว็บจากที่อยู่เว็บ (เช่น GitHub Pages)\nตอนนี้เปิดจากไฟล์ในเครื่อง ระบบจะดาวน์โหลดไฟล์แผนให้แทน ส่งไฟล์นี้ให้คนอื่นแล้วกด \"นำเข้าแผน\"");
     exportFile(); return;
   }
-  const url = location.href.split("#")[0] + "#plan=" + encodeURIComponent(b64enc(JSON.stringify(planObj(false))));
+  const url = pageBase() + "#plan=" + encodeURIComponent(b64enc(JSON.stringify(planObj(false))));
   openLinkBox("ลิงก์ภาพของแผนทริป", url, "นี่คือภาพของแผน ณ ตอนนี้ (ไม่รวมข้อมูลรถ และไม่ซิงก์กับเครื่องนี้) ถ้าอยากให้เห็นการแก้ไขตรงกัน ให้ใช้ ⚙️ ตั้งค่า → แชร์และสำรองแผน → ลิงก์เชิญ แทน");
 }
 function importFromHash(){
-  const j = location.hash.match(/^#join=(.+)$/);
+  const jr = joinInUrl(), j = jr ? [null, jr] : null;
   if (j){
     const inv = parseInvite(j[1]);       // เก็บ #join= ไว้ใน URL เพื่อให้ "เพิ่มลงหน้าจอหลัก" จำลิงก์ทริปนี้ไว้ด้วย
-    if (!inv){ try{ history.replaceState(null, "", location.pathname + location.search); }catch(e){} alert("ลิงก์เชิญไม่ถูกต้อง"); return; }
-    if (sync && sync.id === inv.id) return;            // อยู่ในทริปนี้แล้ว (เปิดจากทางลัด) ไม่ต้องถามซ้ำ
+    if (!inv){ try{ history.replaceState(null, "", pageBase()); }catch(e){} alert("ลิงก์เชิญไม่ถูกต้อง"); return; }
+    if (sync && sync.id === inv.id){ ensureJoinUrl(); return; }            // อยู่ในทริปนี้แล้ว (เปิดจากทางลัด) ไม่ต้องถามซ้ำ
     if (sync || trip.days.length) joinInvite(inv);
     else if (confirm("เข้าร่วมทริปที่แชร์ร่วมกัน? ทุกคนในกลุ่มจะเห็นและแก้แผนเดียวกันได้")) joinSync(inv.db, inv.id);
     return;
@@ -1892,7 +1892,14 @@ function inviteCode(){          // รหัสแบบสั้น: id~ชื�
   if (m) return sync.id + "~" + m[1] + (m[2] ? "~" + m[2] : "");
   return b64enc(JSON.stringify({ db: sync.db, id: sync.id }));
 }
-function inviteLink(){ return location.href.split("#")[0] + "#join=" + encodeURIComponent(inviteCode()); }
+const pageBase = () => location.origin === "null" || location.protocol === "file:" ? location.href.split("#")[0].split("?")[0] : location.origin + location.pathname;
+// ลิงก์เชิญใช้ ?join= (ไม่ใช่ #) เพราะ iPhone ตอน "เพิ่มไปยังหน้าจอโฮม" มักตัดส่วน # ทิ้ง แต่จำส่วน ? ไว้
+function inviteLink(){ return pageBase() + "?join=" + encodeURIComponent(inviteCode()); }
+function joinInUrl(){ const q = location.search.match(/[?&]join=([^&#]+)/), h = location.hash.match(/^#join=(.+)$/); return q ? q[1] : h ? h[1] : null; }
+function ensureJoinUrl(){          // ผู้ร่วมทริป: ให้ที่อยู่เว็บมีลิงก์ทริปเสมอ ทางลัดที่สร้างจากหน้านี้จะจำทริปไว้
+  if (!sync || !isGuest()) return;
+  try{ const u = pageBase() + "?join=" + encodeURIComponent(inviteCode()); if (location.href !== u) history.replaceState(null, "", u); }catch(e){}
+}
 function parseInvite(t){
   try{
     const m = String(t).match(/join=([^&\s]+)/); let raw = m ? m[1] : String(t).trim();
@@ -2020,7 +2027,7 @@ async function joinSync(db, id){
     if (trip.days.length && !confirm("เข้าร่วมทริปร่วม? แผนในเครื่องนี้จะถูกแทนที่ด้วยแผนของกลุ่ม")) return false;
     sync = { db, id }; lastRev = doc.rev || 0; syncErr = false; ls.set("trip.sync.v1", sync); ls.set("trip.db.v1", db);
     if (key){ tkey = { id, s: enc.s, key }; await storeTkey(); ctl = { enc }; } else clearTkey();
-    setRole("guest"); await applyRemote(doc); setStat(); syncTick(); return true;
+    setRole("guest"); await applyRemote(doc); setStat(); ensureJoinUrl(); syncTick(); return true;
   }catch(e){ alert("เข้าร่วมไม่สำเร็จ ตรวจอินเทอร์เน็ตและลิงก์เชิญ"); return false; }
 }
 // ซิงก์ทันที: ส่งสิ่งที่ค้างอยู่ แล้วดึงข้อมูลล่าสุดจากกลุ่ม
@@ -2165,6 +2172,7 @@ function renderSync(){
 function initSync(){
   globalThis.__syncHook = schedulePush;
   setStat();
+  ensureJoinUrl();
   loadTkey().then(() => syncTick());          // โหลดรหัสผ่านทริปที่จำไว้ก่อน แล้วค่อยซิงก์ครั้งแรก
   setInterval(syncTick, 5000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) syncTick(); });
@@ -2831,7 +2839,7 @@ function openTrips(){
     wsRaw.set("trip.ws." + t.id, null); wsSaveIdx(y); openTrips();
   });
   if ($("#tlcopy")) $("#tlcopy").onclick = () => copyText(inviteLink(), "คัดลอกลิงก์ทางลัดแล้ว");
-  if ($("#tlopen")) $("#tlopen").onclick = () => { try{ history.replaceState(null, "", location.pathname + location.search + "#join=" + encodeURIComponent(inviteCode())); }catch(e){} closeModal(); alert("ที่อยู่เว็บตอนนี้มีลิงก์ทริปแล้ว ให้กด แชร์ → เพิ่มไปยังหน้าจอโฮม (หรือ ⋮ → ติดตั้งแอป) ได้เลย"); };
+  if ($("#tlopen")) $("#tlopen").onclick = () => { try{ history.replaceState(null, "", pageBase() + "?join=" + encodeURIComponent(inviteCode())); }catch(e){} closeModal(); alert("ที่อยู่เว็บตอนนี้มีลิงก์ทริปแล้ว ให้กด แชร์ → เพิ่มไปยังหน้าจอโฮม (หรือ ⋮ → ติดตั้งแอป) ได้เลย"); };
   $("#tnew").onclick = () => { const n = prompt("ชื่อทริปใหม่ (ไม่บังคับ)", ""); if (n === null) return; newTrip(n.trim().slice(0, 40)); };
   $("#tjoin").onclick = async () => {
     const inv = parseInvite($("#tinv").value); if (!inv){ alert("ลิงก์หรือรหัสเชิญไม่ถูกต้อง"); return; }
