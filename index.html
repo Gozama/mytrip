@@ -85,6 +85,7 @@ details summary{cursor:pointer;font-weight:600}
 .res:hover{border-color:var(--pri)}
 #toast{position:fixed;top:10px;left:50%;transform:translateX(-50%);background:var(--pri);color:#fff;padding:10px 14px;border-radius:12px;z-index:3000;display:flex;gap:10px;align-items:center;box-shadow:0 4px 14px rgba(0,0,0,.3)}
 #toast button{border:0;background:rgba(255,255,255,.25);color:#fff;border-radius:8px;padding:4px 10px}
+.gml{text-decoration:none;font-size:15px;margin-left:2px}
 .sch{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:14px}
 .cat{font-weight:700;margin:14px 0 2px}
 .tab.add{border-style:dashed;color:var(--pri)}
@@ -184,7 +185,7 @@ body.nopanel #map{height:calc(100vh - 170px)!important;min-height:380px;position
    ======================================================================== */
 const DEFAULT_TRIP = { title: "", days: [] };
 
-const APP_VER = "2026-12-01-g";
+const APP_VER = "2026-12-03-h";
 const OSRM = "https://router.project-osrm.org";
 const LS = { trip: "trip.data.v1", sel: "trip.sel.v1", cache: "trip.cache.v1" };
 const $ = s => document.querySelector(s);
@@ -428,6 +429,42 @@ function activeEnergy(p){
 }
 const energyPct = e => Math.min(100, Math.max(1, Number(e && e.pct) || 100));
 const noteHtml = p => p && p.note ? "<br>📝 " + esc(p.note) : "";
+/* ---------- ส่งไป Google Maps ---------- */
+const gmPt = p => (+p.lat).toFixed(6) + "," + (+p.lng).toFixed(6);
+const gmLink = p => p ? `<a class="gml" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${gmPt(p)}" onclick="event.stopPropagation()" title="เปิดจุดนี้ใน Google Maps" aria-label="เปิดใน Google Maps">🧭</a>` : "";
+function gmRouteUrls(pts){        // ลิงก์เส้นทางหลายจุด (Google จำกัดจุดคั่น ~9 จุดต่อลิงก์ จึงแบ่งเป็นช่วง ๆ)
+  const av = avoidMode() === "toll" ? "&avoid=tolls" : avoidMode() === "motorway" ? "&avoid=highways" : "", out = [];
+  for (let i = 0; i < pts.length - 1; i += 10){
+    const seg = pts.slice(i, Math.min(pts.length, i + 11)), wp = seg.slice(1, -1).map(gmPt).join("%7C");
+    out.push({ from: seg[0].name, to: seg[seg.length - 1].name, url: `https://www.google.com/maps/dir/?api=1&origin=${gmPt(seg[0])}&destination=${gmPt(seg[seg.length - 1])}${wp ? "&waypoints=" + wp : ""}&travelmode=driving${av}` });
+  }
+  return out;
+}
+function gmRouteHtml(pts){
+  if (!pts || pts.length < 2) return "";
+  const u = gmRouteUrls(pts);
+  return `<div class="row" style="margin:0 0 8px">` + (u.length === 1
+    ? `<a class="b p" target="_blank" rel="noopener" href="${u[0].url}">🧭 เปิดเส้นทางวันนี้ใน Google Maps</a>`
+    : u.map((x, i) => `<a class="b p" target="_blank" rel="noopener" href="${x.url}">🧭 ช่วงที่ ${i + 1}: ${esc(x.from)} → ${esc(x.to)}</a>`).join(""))
+    + `<button class="b" id="kmlBtn">⬇️ ส่งออก KML (Google My Maps)</button></div>`
+    + (u.length > 1 ? `<div class="meta" style="margin:-4px 0 8px">เส้นทางวันนี้มีหลายจุด จึงแบ่งเป็น ${u.length} ช่วงตามข้อจำกัดของ Google Maps</div>` : "");
+}
+const xml = t => String(t == null ? "" : t).replace(/[<>&"']/g, c => ({ "<":"&lt;", ">":"&gt;", "&":"&amp;", '"':"&quot;", "'":"&apos;" })[c]);
+function exportKml(){
+  const pm = (p, kind, extra) => `<Placemark><name>${xml(p.name)}</name><description>${xml([kind, extra, p.note].filter(Boolean).join(" · "))}</description><Point><coordinates>${(+p.lng).toFixed(6)},${(+p.lat).toFixed(6)},0</coordinates></Point></Placemark>`;
+  const folders = trip.days.map((d, di) => {
+    const chosen = Object.keys(sel[di] || {}).filter(k => sel[di][k]).map(Number);
+    const rows = [pm(d.start, "จุดเริ่มต้น"), ...(d.vias || []).map((v, j) => pm(v, "จุดหมายหลัก " + (j + 1))),
+      ...(d.stops || []).map((st, k) => pm(st, chosen.includes(k) ? "จุดแวะ (เลือกแล้ว)" : "จุดแวะ (ตัวเลือก)")), pm(d.end, "ปลายทางสุดท้าย")];
+    if (d.lodging) rows.push(pm(d.lodging, "ที่พักคืนนี้"));
+    return `<Folder><name>${xml(dayName(d, di))}</name>${rows.join("")}</Folder>`;
+  }).join("");
+  const doc = `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${xml(trip.title || "Family Trip")}</name>${folders}</Document></kml>`.replace(/\\n/g, "\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([doc], { type:"application/vnd.google-earth.kml+xml" })); a.download = "trip-" + new Date().toISOString().slice(0, 10) + ".kml";
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  alert("ดาวน์โหลดไฟล์ KML แล้ว\n\nวิธีนำเข้าใน Google My Maps:\n1) เปิด google.com/maps/d แล้วกด 'สร้างแผนที่ใหม่'\n2) กด 'นำเข้า' แล้วเลือกไฟล์ .kml นี้\n3) หมุดทุกวันจะแยกเป็นเลเยอร์/โฟลเดอร์ ดูในแอป Google Maps ได้ที่ 'บันทึกไว้ → แผนที่'");
+}
 function eb(p){
   if (!p || !p.energy) return "";
   const e = p.energy, ok = !!activeEnergy(p), ic = e.type === "ev" ? "⚡" : e.type === "fuel" ? "⛽" : "⚡⛽";
@@ -796,7 +833,7 @@ async function draw(day, picks, pts, seq, plan){
     return `<div class="stop ${on?"sel":""}" data-i="${i}">
       <input type="checkbox" ${on?"checked":""} aria-label="${esc(s.name)}">
       <div style="flex:1">
-        <div class="nm">${esc(s.name)} ${eb(s)}</div>
+        <div class="nm">${esc(s.name)} ${eb(s)} ${gmLink(s)}</div>
         <div class="meta">จาก${T.M > 2 ? " " + esc(mains[t.leg].name) : "จุดเริ่มต้น"} <b>${fmtKm(t.distance)}</b> · <b>${fmtDur(t.duration)}</b></div>
         ${T.M > 2 && !simple ? `<div class="meta">อยู่ในช่วง ${esc(mains[t.leg].name)} → ${esc(mains[t.leg+1].name)}</div>` : ""}
         ${s.note ? `<div class="note">📝 ${esc(s.note)}</div>` : ""}
@@ -863,11 +900,11 @@ async function draw(day, picks, pts, seq, plan){
       <label>วันที่เดินทาง<input class="f" type="date" data-d="date" value="${esc(day.date || "")}"></label>
       <label>ชื่อวัน/หมายเหตุ<input class="f" data-d="label" value="${esc(day.label || "")}" placeholder="เช่น วันที่ 5 เหนือ"></label>
     </div>
-    <div class="sch"><span>🟢 เริ่มต้น: <b>${esc(day.start.name)}</b> ${eb(day.start)}</span><span style="display:flex;gap:6px"><button class="b" data-edit="start" aria-label="แก้ไข/โน้ต">✏️</button><button class="b" data-en="start" aria-label="จุดเติม/ชาร์จ">⚡⛽</button><button class="b" data-act="start">เปลี่ยน</button></span></div>
+    <div class="sch"><span>🟢 เริ่มต้น: <b>${esc(day.start.name)}</b> ${eb(day.start)} ${gmLink(day.start)}</span><span style="display:flex;gap:6px"><button class="b" data-edit="start" aria-label="แก้ไข/โน้ต">✏️</button><button class="b" data-en="start" aria-label="จุดเติม/ชาร์จ">⚡⛽</button><button class="b" data-act="start">เปลี่ยน</button></span></div>
     ${cur > 0 && trip.days[cur-1] && hav(day.start, trip.days[cur-1].lodging || trip.days[cur-1].end) > 300
       ? `<div class="warn" style="margin:-2px 0 6px">จุดเริ่มต้นวันนี้ไม่ตรงกับที่พัก/ปลายทางของวันก่อน (${esc((trip.days[cur-1].lodging || trip.days[cur-1].end).name)}) <button class="b" data-act="startprev" style="padding:2px 8px">ใช้เป็นต้นทาง</button></div>` : ""}
-    <div class="sch"><span>🔴 ปลายทางสุดท้าย: <b>${esc(day.end.name)}</b> ${eb(day.end)}</span><span style="display:flex;gap:6px"><button class="b" data-edit="end" aria-label="แก้ไข/โน้ต">✏️</button><button class="b" data-en="end" aria-label="จุดเติม/ชาร์จ">⚡⛽</button><button class="b" data-act="end">เปลี่ยน</button></span></div>
-    <div class="sch" style="flex-wrap:wrap"><span>🛏 ที่พักคืนนี้: ${day.lodging ? `<b>${esc(day.lodging.name)}</b> ${eb(day.lodging)}` : `<span class="meta">ใช้ปลายทางสุดท้ายเป็นที่พัก</span>`}</span>
+    <div class="sch"><span>🔴 ปลายทางสุดท้าย: <b>${esc(day.end.name)}</b> ${eb(day.end)} ${gmLink(day.end)}</span><span style="display:flex;gap:6px"><button class="b" data-edit="end" aria-label="แก้ไข/โน้ต">✏️</button><button class="b" data-en="end" aria-label="จุดเติม/ชาร์จ">⚡⛽</button><button class="b" data-act="end">เปลี่ยน</button></span></div>
+    <div class="sch" style="flex-wrap:wrap"><span>🛏 ที่พักคืนนี้: ${day.lodging ? `<b>${esc(day.lodging.name)}</b> ${eb(day.lodging)} ${gmLink(day.lodging)}` : `<span class="meta">ใช้ปลายทางสุดท้ายเป็นที่พัก</span>`}</span>
       <span style="display:flex;gap:6px;flex-wrap:wrap">
         ${day.lodging ? `<button class="b" data-edit="lodging" aria-label="แก้ไข/โน้ต">✏️</button><button class="b" data-en="lodging" aria-label="จุดเติม/ชาร์จ">⚡⛽</button>` : ""}
         ${!day.lodging && cur > 0 && trip.days[cur-1] && (trip.days[cur-1].lodging || trip.days[cur-1].end) ? `<button class="b" data-act="samelodge">เหมือนคืนก่อน</button>` : ""}
@@ -875,7 +912,7 @@ async function draw(day, picks, pts, seq, plan){
         ${day.lodging ? `<button class="b" data-act="rmlodge">ลบ</button>` : ""}</span></div>
     <div class="cat" style="margin-top:12px">📍 จุดหมายหลักระหว่างวัน <span class="meta">(ต้องไปทุกที่ เรียงตามลำดับ)</span></div>
     ${vias.map((v, j) => `<div class="sch" style="flex-wrap:wrap">
-        <span><b>${j+1}. ${esc(v.name)}</b> ${eb(v)}${v.note ? `<span class="note" style="display:block">📝 ${esc(v.note)}</span>` : ""}</span>
+        <span><b>${j+1}. ${esc(v.name)}</b> ${eb(v)} ${gmLink(v)}${v.note ? `<span class="note" style="display:block">📝 ${esc(v.note)}</span>` : ""}</span>
         <span class="meta">อยู่ที่นี่ <input class="stay" type="number" min="0" step="5" value="${Number(v.stay || 0)}" data-vstay="${j}"> นาที</span>
         <span style="display:flex;gap:6px;width:100%;justify-content:flex-end">
           <button class="b" data-vmv="${j}:-1" ${j === 0 ? "disabled" : ""} aria-label="เลื่อนขึ้น">⬆️</button>
@@ -979,7 +1016,7 @@ async function draw(day, picks, pts, seq, plan){
     const fuelLine = plan.unset ? "" : `<div class="meta" style="margin-top:8px">${isEV ? "⚡" : "⛽"} ${plan.events.length ? "ต้อง" + (isEV ? "ชาร์จ" : "เติมน้ำมัน") + " " + plan.events.length + " ครั้งระหว่างทาง (ดูใน เครื่องมือเพิ่มเติม)" : "ไม่ต้อง" + (isEV ? "ชาร์จ" : "เติมน้ำมัน") + "ระหว่างทาง"}</div>`;
     const evNote = `${plan.events.length ? `<div class="meta" style="margin-top:6px">* ตารางเวลานี้รวมเวลา${isEV ? "ชาร์จ" : "เติมน้ำมัน"}ที่ระบบแนะนำแล้ว (ตำแหน่งตามปั๊ม/สถานีจริงที่ค้นเจอ ถ้าค้นไม่เจอจะเป็นค่าประมาณ)</div>` : ""}`;
     const arrLine = dep && finalArrive ? `<div class="route" style="font-size:18px;margin-bottom:8px">ออก ${esc(dep)} <span class="arrow">→</span> ถึง ${esc(finalArrive)}</div>` : `<div class="meta" style="margin-bottom:8px">ใส่เวลาออกเดินทางด้านบน เพื่อดูเวลาถึงแต่ละจุด</div>`;
-    const tlCard = `<div class="card"><h2>🕘 ตารางเวลาวันนี้</h2>${arrLine}<ul class="tl" style="margin-top:0">${tl}</ul>${evNote}${fuelLine}</div>`;
+    const tlCard = `<div class="card"><h2>🕘 ตารางเวลาวันนี้</h2>${arrLine}${gmRouteHtml(pts)}<ul class="tl" style="margin-top:0">${tl}</ul>${evNote}${fuelLine}</div>`;
     const tips = tipsSeen ? "" : `<div class="card tip"><b>วิธีใช้ใน 3 ขั้นตอน</b><ol><li>เลือกวันจากแท็บด้านบน</li><li>ติ๊กจุดแวะที่อยากแวะ</li><li>ดูเวลาและเส้นทางในตารางเวลา และบนแผนที่</li></ol><button class="b p" id="tipsOk">เข้าใจแล้ว</button></div>`;
     const open = simple ? extrasOpen : true;
     out = syncBar + modebar + (simple ? tips : "") + parts.hero + parts.sched + tlCard + parts.rec
@@ -994,6 +1031,7 @@ async function draw(day, picks, pts, seq, plan){
   document.querySelectorAll("[data-ui]").forEach(b => b.onclick = () => { uiMode = b.dataset.ui; ls.set("trip.ui.v1", uiMode); update(); });
   if ($("#helpBtn")) $("#helpBtn").onclick = openHelp;
   if ($("#trafficBtn")) $("#trafficBtn").onclick = checkTraffic;
+  if ($("#kmlBtn")) $("#kmlBtn").onclick = exportKml;
   if ($("#trafficApply")) $("#trafficApply").onclick = () => { veh.jam = Math.max(0, trafficRes[cur].pct); ls.set("trip.veh.v1", veh); delete trafficRes[cur]; load(); };
   if ($("#tipsOk")) $("#tipsOk").onclick = () => { tipsSeen = true; ls.set("trip.tips.v1", true); update(); };
   if ($("#extrasToggle")) $("#extrasToggle").onclick = e => {
@@ -2402,7 +2440,7 @@ function openSettings(section){
       <div id="syncBox"></div>
       <div class="cat">📦 ส่งภาพของแผน / สำรอง</div>
       <p class="meta" style="margin:2px 0 6px">ภาพของแผน ณ ตอนนี้ (ไม่ซิงก์) หรือไฟล์สำรอง ผู้รับกด "นำเข้าแผน" เพื่อเปิดแผนเดียวกัน (ไม่รวม API key)</p>
-      <div class="row"><button class="b" id="shLink">🔗 ลิงก์ภาพของแผน</button><button class="b" id="shFile">⬇️ ดาวน์โหลดไฟล์แผน</button><button class="b" id="shImp">⬆️ นำเข้าแผน</button></div>
+      <div class="row"><button class="b" id="shLink">🔗 ลิงก์ภาพของแผน</button><button class="b" id="shFile">⬇️ ดาวน์โหลดไฟล์แผน</button><button class="b" id="shKml">🗺️ ส่งออก KML (Google My Maps)</button><button class="b" id="shImp">⬆️ นำเข้าแผน</button></div>
     </details>
     <details class="sec" ${op("google")}><summary>🔑 Google (key · การใช้งาน · แชร์ key)</summary>
     <div class="cat">🔑 Google API key (ไม่บังคับ)</div>
@@ -2457,7 +2495,7 @@ function openSettings(section){
     </details>
     <div class="row" style="margin-top:14px"><button class="b" id="gx">ปิด</button></div>
 </div>`;
-  $("#shLink").onclick = shareLink; $("#shFile").onclick = exportFile; $("#shImp").onclick = importFile;
+  $("#shLink").onclick = shareLink; $("#shFile").onclick = exportFile; $("#shImp").onclick = importFile; $("#shKml").onclick = exportKml;
   renderSync();
   $("#thsel").value = theme; $("#thsel").onchange = e => setTheme(e.target.value);
   $("#fontsel").value = effFont();
