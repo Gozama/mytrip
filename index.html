@@ -185,7 +185,7 @@ body.nopanel #map{height:calc(100vh - 170px)!important;min-height:380px;position
    ======================================================================== */
 const DEFAULT_TRIP = { title: "", days: [] };
 
-const APP_VER = "2026-12-03-h";
+const APP_VER = "2026-12-03-i";
 const OSRM = "https://router.project-osrm.org";
 const LS = { trip: "trip.data.v1", sel: "trip.sel.v1", cache: "trip.cache.v1" };
 const $ = s => document.querySelector(s);
@@ -1813,9 +1813,9 @@ async function shareLink(){
 function importFromHash(){
   const j = location.hash.match(/^#join=(.+)$/);
   if (j){
-    const inv = parseInvite(j[1]);
-    try{ history.replaceState(null, "", location.pathname + location.search); }catch(e){}
-    if (!inv){ alert("ลิงก์เชิญไม่ถูกต้อง"); return; }
+    const inv = parseInvite(j[1]);       // เก็บ #join= ไว้ใน URL เพื่อให้ "เพิ่มลงหน้าจอหลัก" จำลิงก์ทริปนี้ไว้ด้วย
+    if (!inv){ try{ history.replaceState(null, "", location.pathname + location.search); }catch(e){} alert("ลิงก์เชิญไม่ถูกต้อง"); return; }
+    if (sync && sync.id === inv.id) return;            // อยู่ในทริปนี้แล้ว (เปิดจากทางลัด) ไม่ต้องถามซ้ำ
     if (sync || trip.days.length) joinInvite(inv);
     else if (confirm("เข้าร่วมทริปที่แชร์ร่วมกัน? ทุกคนในกลุ่มจะเห็นและแก้แผนเดียวกันได้")) joinSync(inv.db, inv.id);
     return;
@@ -2808,6 +2808,12 @@ function openTrips(){
   m.innerHTML = `<div class="mbox"><h2>🗂 ทริปของฉัน</h2>
     <p class="meta">เก็บได้หลายทริปในเครื่องนี้ แต่ละทริปมีแผน ข้อมูลรถ และการแชร์ของตัวเอง</p>${rows}
     <div class="row"><button class="b p" id="tnew">＋ ทริปใหม่ (ว่าง)</button></div>
+    ${sync ? `<div class="cat">📲 ทางลัดบนหน้าจอโทรศัพท์</div>
+      <p class="meta" style="margin:2px 0 6px">ทางลัดที่ทำจากหน้าเว็บเปล่า (ไม่มีลิงก์เชิญ) จะเปิดเป็นเว็บใหม่ เพราะ iPhone/iPad แยกข้อมูลของทางลัดออกจาก Safari ให้ทำทางลัดจากลิงก์ด้านล่างแทน (เปิดครั้งแรกในทางลัดอาจต้องกรอกรหัสผ่านทริปอีกครั้ง)</p>
+      <div class="row"><button class="b" id="tlcopy">📋 คัดลอกลิงก์ทางลัดของทริปนี้</button><button class="b" id="tlopen">เปิดลิงก์นี้ในหน้านี้</button></div>
+      <details style="margin-top:4px"><summary class="meta">วิธีทำทางลัด</summary><div class="meta">
+        <b>iPhone/iPad (Safari):</b> เปิดลิงก์ที่คัดลอกใน Safari → กดปุ่มแชร์ → "เพิ่มไปยังหน้าจอโฮม"<br>
+        <b>Android (Chrome):</b> เปิดลิงก์ → เมนู ⋮ → "ติดตั้งแอป" หรือ "เพิ่มลงในหน้าจอหลัก"</div></details>` : ""}
     <div class="cat">🔗 เข้าร่วมทริปอื่นด้วยลิงก์เชิญ</div>
     <input class="f" id="tinv" placeholder="วางลิงก์หรือรหัสเชิญ" autocomplete="off">
     <div class="row"><button class="b" id="tjoin">เข้าร่วมเป็นทริปใหม่</button><button class="b" id="tx">ปิด</button></div></div>`;
@@ -2824,6 +2830,8 @@ function openTrips(){
     if (t.id === x.cur){ await stopLoc(true); wsApply(y.list[0].id); y.cur = y.list[0].id; wsSaveIdx(y); wsRaw.set("trip.ws." + t.id, null); location.reload(); return; }
     wsRaw.set("trip.ws." + t.id, null); wsSaveIdx(y); openTrips();
   });
+  if ($("#tlcopy")) $("#tlcopy").onclick = () => copyText(inviteLink(), "คัดลอกลิงก์ทางลัดแล้ว");
+  if ($("#tlopen")) $("#tlopen").onclick = () => { try{ history.replaceState(null, "", location.pathname + location.search + "#join=" + encodeURIComponent(inviteCode())); }catch(e){} closeModal(); alert("ที่อยู่เว็บตอนนี้มีลิงก์ทริปแล้ว ให้กด แชร์ → เพิ่มไปยังหน้าจอโฮม (หรือ ⋮ → ติดตั้งแอป) ได้เลย"); };
   $("#tnew").onclick = () => { const n = prompt("ชื่อทริปใหม่ (ไม่บังคับ)", ""); if (n === null) return; newTrip(n.trim().slice(0, 40)); };
   $("#tjoin").onclick = async () => {
     const inv = parseInvite($("#tinv").value); if (!inv){ alert("ลิงก์หรือรหัสเชิญไม่ถูกต้อง"); return; }
