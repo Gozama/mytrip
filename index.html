@@ -185,7 +185,7 @@ body.nopanel #map{height:calc(100vh - 170px)!important;min-height:380px;position
    ======================================================================== */
 const DEFAULT_TRIP = { title: "", days: [] };
 
-const APP_VER = "2026-12-03-j";
+const APP_VER = "2026-12-04-k";
 const OSRM = "https://router.project-osrm.org";
 const LS = { trip: "trip.data.v1", sel: "trip.sel.v1", cache: "trip.cache.v1" };
 const $ = s => document.querySelector(s);
@@ -240,6 +240,28 @@ try{
   }
 }catch(e){}
 trip = cleanTrip(trip) || JSON.parse(JSON.stringify(DEFAULT_TRIP));
+// เริ่มคำนวณจากตำแหน่งปัจจุบันของผู้ใช้ (เก็บเฉพาะเครื่องนี้ ไม่ซิงก์ เพราะแต่ละคนอยู่คนละที่)
+let hereMap = ls.get("trip.fromhere.v1", {}), herePos = ls.get("trip.herepos.v1", null), herePct = ls.get("trip.herepct.v1", "");
+const hereOn = i => !!hereMap[i] && !!herePos;
+function viewDay(i){
+  const d = trip.days[i]; if (!d || !hereOn(i)) return d;
+  return Object.assign({}, d, { start: { name: herePos.name || "ตำแหน่งปัจจุบัน", lat: herePos.lat, lng: herePos.lng, here: true, real: d.start } });
+}
+function getHere(){             // ขอตำแหน่งปัจจุบันของเครื่อง + ชื่อพื้นที่
+  return new Promise((ok, no) => {
+    if (!navigator.geolocation || location.protocol === "file:") return no({ code: -1 });
+    navigator.geolocation.getCurrentPosition(async p => {
+      const pos = { lat: +p.coords.latitude.toFixed(5), lng: +p.coords.longitude.toFixed(5), t: Date.now(), name: "ตำแหน่งปัจจุบัน" };
+      try{ const g = await geoName(pos.lat, pos.lng); if (g && (g.d || g.p)) pos.name += " (" + [g.d, g.p].filter(Boolean).join(" ") + ")"; }catch(e){}
+      ok(pos);
+    }, no, { enableHighAccuracy: true, timeout: 20000, maximumAge: 5000 });
+  });
+}
+async function setFromHere(on){
+  if (!on){ delete hereMap[cur]; ls.set("trip.fromhere.v1", hereMap); load(); return true; }
+  try{ herePos = await getHere(); ls.set("trip.herepos.v1", herePos); hereMap[cur] = true; ls.set("trip.fromhere.v1", hereMap); load(); return true; }
+  catch(e){ alert(e && e.code === 1 ? "ไม่ได้รับอนุญาตให้ใช้ตำแหน่ง — เปิดสิทธิ์ตำแหน่งให้เว็บนี้ในการตั้งค่าเบราว์เซอร์" : "หาตำแหน่งไม่ได้ (ต้องเปิดผ่าน https และเปิด GPS) ลองใหม่อีกครั้ง"); return false; }
+}
 let lastRoutePts = null, cur = 0, tableData = null, routeData = null, reqId = 0, curSeq = null;
 // โหมดแสดงผล: แบบง่าย (เห็นเฉพาะที่ใช้บ่อย) / แบบเต็ม ผู้ร่วมทริปเริ่มที่แบบง่าย เจ้าของเริ่มที่แบบเต็ม
 let uiMode = ls.get("trip.ui.v1", null), extrasOpen = ls.get("trip.extras.v1", false), tipsSeen = ls.get("trip.tips.v1", false);
@@ -756,7 +778,7 @@ function renderEmpty(){
 
 async function load(){
   if (!trip.days.length){ renderEmpty(); return; }
-  const my = ++reqId, day = trip.days[cur];
+  const my = ++reqId, day = viewDay(cur);
   $("#panel").innerHTML = `<div class="card">กำลังคำนวณ…</div>`;
   tableData = await getTable(day);
   if (my !== reqId) return;
@@ -782,7 +804,8 @@ function buildSeq(day, T, idxs){
 async function startAvailFor(i){
   const full = (Number(veh.range) || 0) * 1000, ev = veh.type === "ev", act = ev ? "ชาร์จ" : "เติม";
   if (!(full > 0)) return { avail: null, how: "" };
-  const day = trip.days[i], pctOf = e => full * energyPct(e) / 100, se = activeEnergy(day.start);
+  const day = viewDay(i), pctOf = e => full * energyPct(e) / 100, se = activeEnergy(day.start);
+  if (hereOn(i) && Number(herePct) > 0) return { avail: Math.min(full, full * Math.min(100, Number(herePct)) / 100), how: "ตาม % ที่กรอกไว้ ณ ตำแหน่งปัจจุบัน" };
   if (i === 0) return se ? { avail: pctOf(se), how: act + "ที่จุดเริ่มต้น" } : { avail: null, how: "ตาม % ที่กรอก" };
   if (day.fill === "full") return { avail: full, how: act + "เต็มตอนเช้า" };
   if (day.fill !== "keep"){
@@ -800,7 +823,7 @@ async function startAvailFor(i){
 
 async function update(){
   if (!trip.days[cur] || !tableData) return;
-  const my = ++reqId, day = trip.days[cur], T = tableData;
+  const my = ++reqId, day = viewDay(cur), T = tableData;
   const { picks, seq, pts } = buildSeq(day, T, selectedIdx());
   routeData = await getRoute(pts); lastRoutePts = pts;
   if (my !== reqId) return;
@@ -900,8 +923,12 @@ async function draw(day, picks, pts, seq, plan){
       <label>วันที่เดินทาง<input class="f" type="date" data-d="date" value="${esc(day.date || "")}"></label>
       <label>ชื่อวัน/หมายเหตุ<input class="f" data-d="label" value="${esc(day.label || "")}" placeholder="เช่น วันที่ 5 เหนือ"></label>
     </div>
-    <div class="sch"><span>🟢 เริ่มต้น: <b>${esc(day.start.name)}</b> ${eb(day.start)} ${gmLink(day.start)}</span><span style="display:flex;gap:6px"><button class="b" data-edit="start" aria-label="แก้ไข/โน้ต">✏️</button><button class="b" data-en="start" aria-label="จุดเติม/ชาร์จ">⚡⛽</button><button class="b" data-act="start">เปลี่ยน</button></span></div>
-    ${cur > 0 && trip.days[cur-1] && hav(day.start, trip.days[cur-1].lodging || trip.days[cur-1].end) > 300
+    <div class="sch" style="flex-wrap:wrap"><span>🚩 เริ่มคำนวณจาก</span>
+      <select class="f" id="fromSel" style="width:auto;max-width:100%"><option value="plan" ${day.start.here ? "" : "selected"}>จุดเริ่มต้นที่ตั้งไว้</option><option value="here" ${day.start.here ? "selected" : ""}>📍 ตำแหน่งปัจจุบันของฉัน</option></select></div>
+    ${day.start.here ? `<div class="sch" style="flex-wrap:wrap"><span>📍 เริ่มจาก: <b>${esc(day.start.name)}</b> ${gmLink(day.start)}<br><span class="meta">ตำแหน่ง ณ ${new Date(herePos.t).toLocaleTimeString("th-TH", { hour:"2-digit", minute:"2-digit" })} · จุดเริ่มต้นที่ตั้งไว้ (${esc(day.start.real.name)}) ไม่ถูกใช้คำนวณตอนนี้</span></span>
+        <span style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><button class="b" id="hereRef">🔄 อัปเดตตำแหน่ง</button>
+        <label class="meta">${isEV ? "แบต" : "น้ำมัน"}ตอนนี้ <input class="stay" type="number" min="1" max="100" id="herePct" value="${esc(herePct)}" placeholder="%" style="width:60px"> %</label></span></div>` : `<div class="sch"><span>🟢 เริ่มต้น: <b>${esc(day.start.name)}</b> ${eb(day.start)} ${gmLink(day.start)}</span><span style="display:flex;gap:6px"><button class="b" data-edit="start" aria-label="แก้ไข/โน้ต">✏️</button><button class="b" data-en="start" aria-label="จุดเติม/ชาร์จ">⚡⛽</button><button class="b" data-act="start">เปลี่ยน</button></span></div>`}
+    ${!day.start.here && cur > 0 && trip.days[cur-1] && hav(day.start, trip.days[cur-1].lodging || trip.days[cur-1].end) > 300
       ? `<div class="warn" style="margin:-2px 0 6px">จุดเริ่มต้นวันนี้ไม่ตรงกับที่พัก/ปลายทางของวันก่อน (${esc((trip.days[cur-1].lodging || trip.days[cur-1].end).name)}) <button class="b" data-act="startprev" style="padding:2px 8px">ใช้เป็นต้นทาง</button></div>` : ""}
     <div class="sch"><span>🔴 ปลายทางสุดท้าย: <b>${esc(day.end.name)}</b> ${eb(day.end)} ${gmLink(day.end)}</span><span style="display:flex;gap:6px"><button class="b" data-edit="end" aria-label="แก้ไข/โน้ต">✏️</button><button class="b" data-en="end" aria-label="จุดเติม/ชาร์จ">⚡⛽</button><button class="b" data-act="end">เปลี่ยน</button></span></div>
     <div class="sch" style="flex-wrap:wrap"><span>🛏 ที่พักคืนนี้: ${day.lodging ? `<b>${esc(day.lodging.name)}</b> ${eb(day.lodging)} ${gmLink(day.lodging)}` : `<span class="meta">ใช้ปลายทางสุดท้ายเป็นที่พัก</span>`}</span>
@@ -1032,6 +1059,9 @@ async function draw(day, picks, pts, seq, plan){
   if ($("#helpBtn")) $("#helpBtn").onclick = openHelp;
   if ($("#trafficBtn")) $("#trafficBtn").onclick = checkTraffic;
   if ($("#kmlBtn")) $("#kmlBtn").onclick = exportKml;
+  if ($("#fromSel")) $("#fromSel").onchange = async e => { const ok = await setFromHere(e.target.value === "here"); if (!ok) e.target.value = "plan"; };
+  if ($("#hereRef")) $("#hereRef").onclick = async () => { const b = $("#hereRef"); b.disabled = true; b.textContent = "กำลังหาตำแหน่ง…"; try{ herePos = await getHere(); ls.set("trip.herepos.v1", herePos); load(); }catch(e){ alert("หาตำแหน่งไม่ได้ ลองอีกครั้ง"); b.disabled = false; b.textContent = "🔄 อัปเดตตำแหน่ง"; } };
+  if ($("#herePct")) $("#herePct").onchange = e => { herePct = e.target.value; ls.set("trip.herepct.v1", herePct); update(); };
   if ($("#trafficApply")) $("#trafficApply").onclick = () => { veh.jam = Math.max(0, trafficRes[cur].pct); ls.set("trip.veh.v1", veh); delete trafficRes[cur]; load(); };
   if ($("#tipsOk")) $("#tipsOk").onclick = () => { tipsSeen = true; ls.set("trip.tips.v1", true); update(); };
   if ($("#extrasToggle")) $("#extrasToggle").onclick = e => {
